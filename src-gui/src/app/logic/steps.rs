@@ -7,7 +7,8 @@ use crate::app::state::{Depot, ParsedData};
 use crate::app::App;
 use crate::dom::Dom;
 use crate::platform::FileFilter;
-use crate::t;
+use crate::i18n::Text;
+use crate::{t, tr};
 
 pub const STEP_SECTIONS: [(u8, &str); 6] =
     [(1, "step-upload"), (2, "step-select"), (3, "step-progress"), (4, "step-shortcut"), (5, "step-emulator"), (6, "step-steam-library")];
@@ -84,8 +85,9 @@ pub fn reset_upload(app: &mut App) {
 }
 
 fn show_key_file_choice(app: &mut App, file_path: String, apps: Vec<Value>) {
-    let title = t!(app, "upload.chooseGame");
-    let text = t!(app, "upload.chooseGameText", count = apps.len());
+    let title = Text::new(&app.i18n, |i18n| tr!(i18n, "upload.chooseGame"));
+    let count = apps.len();
+    let text = Text::new(&app.i18n, move |i18n| tr!(i18n, "upload.chooseGameText", count = count));
     let actions = apps
         .iter()
         .take(12)
@@ -95,7 +97,7 @@ fn show_key_file_choice(app: &mut App, file_path: String, apps: Vec<Value>) {
             let label = if name.is_empty() { app_id.clone() } else { format!("{name} ({app_id})") };
             let path = file_path.clone();
             (
-                label,
+                Text::fixed(label),
                 ui::action(move |app| {
                     app.ui.hide("upload-choice");
                     handle_file_path(app, path.clone(), Some(app_id.clone()));
@@ -111,8 +113,7 @@ pub fn handle_file_path(app: &mut App, file_path: String, app_id: Option<String>
     let ext = extension(&file_path);
     let key_file = KEY_FILE_EXTS.contains(&ext.as_str());
     if ext != "lua" && ext != "st" && !key_file {
-        let message = t!(app, "upload.wrongFile");
-        return show_upload_error(app, message);
+        return show_upload_error(app, |i18n| i18n.t("upload.wrongFile").to_string());
     }
     app.ui.hide("upload-choice");
     if key_file && app_id.is_none() {
@@ -163,15 +164,14 @@ fn parse_file(app: &mut App, file_path: String, app_id: Option<String>) {
         }
         Err(error) => {
             app.ui.hide("upload-loading");
-            let message = app.i18n.localize_error(&error);
-            show_upload_error(app, message);
             telemetry::report_error(app, "upload", Some(&error), None);
+            show_upload_error(app, move |i18n| i18n.localize_error(&error));
         }
     });
 }
 
-pub fn show_upload_error(app: &mut App, message: String) {
-    app.ui.set_text("upload-error", message);
+pub fn show_upload_error(app: &mut App, message: impl Fn(&crate::i18n::I18n) -> String + 'static) {
+    app.ui.set_text_with(&app.i18n, "upload-error", message);
     app.ui.show("upload-error");
 }
 
@@ -259,8 +259,8 @@ pub fn browse_patch_only_dir(app: &mut App) {
     });
 }
 
-pub fn show_patch_only_error(app: &mut App, message: String) {
-    app.ui.set_text("patch-only-error", message);
+pub fn show_patch_only_error(app: &mut App, message: impl Fn(&crate::i18n::I18n) -> String + 'static) {
+    app.ui.set_text_with(&app.i18n, "patch-only-error", message);
     app.ui.show("patch-only-error");
 }
 
@@ -283,12 +283,10 @@ pub fn start_patch_only_emulator(app: &mut App) {
     let game_dir = app.ui.value("patch-only-dir").trim().to_string();
     let app_id = app.ui.value("patch-only-appid").trim().to_string();
     if game_dir.is_empty() {
-        let message = t!(app, "patchOnly.errorNoFolder");
-        return show_patch_only_error(app, message);
+        return show_patch_only_error(app, |i18n| i18n.t("patchOnly.errorNoFolder").to_string());
     }
     if !is_valid_app_id(&app_id) {
-        let message = t!(app, "patchOnly.errorAppId");
-        return show_patch_only_error(app, message);
+        return show_patch_only_error(app, |i18n| i18n.t("patchOnly.errorAppId").to_string());
     }
     app.ui.set_disabled("btn-patch-only-start", true);
     app.ui.show("patch-only-loading");
@@ -299,13 +297,11 @@ pub fn start_patch_only_emulator(app: &mut App) {
         let scanned = match scanned {
             Ok(scanned) => scanned,
             Err(error) => {
-                let message = t!(app, "patchOnly.errorScan", message = app.i18n.localize_error(&error));
-                return show_patch_only_error(app, message);
+                return show_patch_only_error(app, move |i18n| tr!(i18n, "patchOnly.errorScan", message = i18n.localize_error(&error)));
             }
         };
         if scanned.is_empty() {
-            let message = t!(app, "patchOnly.errorNoApiFiles");
-            return show_patch_only_error(app, message);
+            return show_patch_only_error(app, |i18n| i18n.t("patchOnly.errorNoApiFiles").to_string());
         }
         emulator::start_standalone(app, dir, app_id, scanned);
     });

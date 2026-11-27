@@ -140,9 +140,7 @@ impl App {
 
     pub fn set_language(&mut self, code: &str) {
         self.i18n = I18n::new(code);
-        for id in view::I18N_IDS {
-            self.ui.clear_content(id);
-        }
+        self.ui.relocalize(&self.i18n);
         logic::language_changed(self);
     }
 

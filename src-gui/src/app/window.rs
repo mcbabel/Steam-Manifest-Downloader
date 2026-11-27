@@ -58,14 +58,6 @@ impl App {
         self.ctx.send_viewport_cmd(ViewportCommand::Title(title));
     }
 
-    pub fn restart(&mut self) {
-        if let Ok(exe) = std::env::current_exe() {
-            let _ = std::process::Command::new(exe).args(std::env::args_os().skip(1)).spawn();
-        }
-        self.close_allowed = true;
-        self.ctx.send_viewport_cmd(ViewportCommand::Close);
-    }
-
     pub fn request_close(&mut self) {
         if self.close_pending {
             return;

@@ -5,7 +5,8 @@ use super::{emulator, progress, steps, telemetry};
 use crate::app::App;
 use crate::dom::Dom;
 use crate::platform::FileFilter;
-use crate::t;
+use crate::i18n::I18n;
+use crate::{t, tr};
 
 pub fn check_shortcut_support(app: &mut App) {
     app.tasks.call("is_shortcut_supported", Value::Null, |app, result: Result<Value, String>| {
@@ -43,15 +44,17 @@ pub fn check_steam_library_support(app: &mut App, then: impl FnOnce(&mut App) + 
         if !supported {
             app.ui.set_checked("shortcut-steam-library", false);
         }
-        let hint = if supported {
-            t!(app, "steamLibrary.windowsToggleHint")
-        } else {
-            match &app.state.steam_library_error {
-                Some(error) if !error.is_empty() => app.i18n.localize_error(error),
-                _ => t!(app, "steamLibrary.notDetected"),
+        let error = app.state.steam_library_error.clone().filter(|error| !error.is_empty());
+        app.ui.set_text_with(&app.i18n, "shortcut-steam-hint", move |i18n| {
+            if supported {
+                tr!(i18n, "steamLibrary.windowsToggleHint")
+            } else {
+                match &error {
+                    Some(error) => i18n.localize_error(error),
+                    None => tr!(i18n, "steamLibrary.notDetected"),
+                }
             }
-        };
-        app.ui.set_text("shortcut-steam-hint", hint);
+        });
         app.ui.set_hidden("btn-shortcut-steam-choose", supported);
         then(app);
     });
@@ -65,13 +68,11 @@ pub fn go_to_steam_library_step(app: &mut App) {
             app.ui.remove_class("steam-library-status", "emu-release-status--busy");
             app.ui.add_class("steam-library-status", "emu-release-status--ready");
             let name = opt_str(user, "persona_name").unwrap_or_else(|| str_of(user, "user_id3"));
-            let text = t!(app, "steamLibrary.detected", name = name);
-            app.ui.set_text("steam-library-status", text);
+            app.ui.set_text_with(&app.i18n, "steam-library-status", move |i18n| tr!(i18n, "steamLibrary.detected", name = name));
         }
         None => {
             app.ui.remove_class("steam-library-status", "emu-release-status--ready");
-            let text = t!(app, "steamLibrary.notDetected");
-            app.ui.set_text("steam-library-status", text);
+            app.ui.set_text_with(&app.i18n, "steam-library-status", |i18n| tr!(i18n, "steamLibrary.notDetected"));
         }
     }
     let name = app.state.game_name.clone().unwrap_or_default();
@@ -114,8 +115,7 @@ fn detect_into(app: &mut App, target: Target) {
             Err(_) => {
                 app.ui.set_value(target.input(), "");
                 if target == Target::Shortcut {
-                    let failed = t!(app, "shortcut.detectFailed");
-                    app.ui.set_attr(target.input(), "placeholder", failed);
+                    app.ui.set_attr_with(&app.i18n, target.input(), "placeholder", |i18n| tr!(i18n, "shortcut.detectFailed"));
                 }
                 return;
             }
@@ -127,8 +127,7 @@ fn detect_into(app: &mut App, target: Target) {
         }
         if exes.is_empty() {
             app.ui.set_value(target.input(), "");
-            let none = t!(app, "shortcut.noneFound");
-            app.ui.set_attr(target.input(), "placeholder", none);
+            app.ui.set_attr_with(&app.i18n, target.input(), "placeholder", |i18n| tr!(i18n, "shortcut.noneFound"));
             return;
         }
         let recommended = exes.iter().find(|e| e["recommended"].as_bool().unwrap_or(false)).unwrap_or(&exes[0]);
@@ -186,20 +185,19 @@ fn browse(app: &mut App, target: Target) {
     });
 }
 
-fn set_steam_library_result(app: &mut App, kind: &str, text: String) {
+fn set_steam_library_result(app: &mut App, kind: &str, text: impl Fn(&I18n) -> String + 'static) {
     let classes: &[&'static str] = match kind {
         "success" => &["completion-message", "completion-message--success"],
         "error" => &["completion-message", "completion-message--error"],
         _ => &["completion-message"],
     };
     app.ui.set_classes("steam-library-result", classes);
-    app.ui.set_text("steam-library-result", text);
+    app.ui.set_text_with(&app.i18n, "steam-library-result", text);
     app.state.steam_running_prompt = false;
 }
 
 fn show_steam_running_prompt(app: &mut App) {
-    let text = t!(app, "steamLibrary.steamRunning");
-    set_steam_library_result(app, "error", text);
+    set_steam_library_result(app, "error", |i18n| tr!(i18n, "steamLibrary.steamRunning"));
     app.state.steam_running_prompt = true;
 }
 
@@ -218,16 +216,14 @@ fn derive_start_dir(exe_path: &str) -> String {
 }
 
 fn switch_steam_button_to_next(app: &mut App) {
-    let next = t!(app, "steamLibrary.next");
-    app.ui.set_text("btn-steam-add", next);
+    app.ui.set_text_with(&app.i18n, "btn-steam-add", |i18n| tr!(i18n, "steamLibrary.next"));
     app.ui.set_attr("btn-steam-add", "data-mode", "next");
     app.ui.set_disabled("btn-steam-add", false);
     app.ui.hide("btn-steam-skip");
 }
 
 pub fn reset_steam_buttons(app: &mut App) {
-    let add = t!(app, "steamLibrary.add");
-    app.ui.set_text("btn-steam-add", add);
+    app.ui.set_text_with(&app.i18n, "btn-steam-add", |i18n| tr!(i18n, "steamLibrary.add"));
     app.ui.remove_attr("btn-steam-add", "data-mode");
     app.ui.set_disabled("btn-steam-add", false);
     app.ui.show("btn-steam-skip");
@@ -244,20 +240,17 @@ fn steam_library_continue(app: &mut App) {
 fn perform_steam_library_add(app: &mut App, close_steam: bool) {
     let exe_path = app.ui.value("steam-exe-path").trim().to_string();
     if exe_path.is_empty() {
-        let text = t!(app, "steamLibrary.error", message = "no executable selected");
-        return set_steam_library_result(app, "error", text);
+        return set_steam_library_result(app, "error", |i18n| tr!(i18n, "steamLibrary.error", message = "no executable selected"));
     }
     let Some(app_id) = current_app_id_for_steam(app) else {
-        let text = t!(app, "steamLibrary.error", message = "missing app id");
-        return set_steam_library_result(app, "error", text);
+        return set_steam_library_result(app, "error", |i18n| tr!(i18n, "steamLibrary.error", message = "missing app id"));
     };
     let typed = app.ui.value("steam-game-name").to_string();
     let name = if typed.is_empty() { app.state.game_name.clone().unwrap_or_default() } else { typed };
     let app_name = if name.trim().is_empty() { format!("App {app_id}") } else { name.trim().to_string() };
     let launch_options = app.ui.value("steam-launch-options").trim().to_string();
     app.ui.set_disabled("btn-steam-add", true);
-    let adding = t!(app, "steamLibrary.adding");
-    set_steam_library_result(app, "busy", adding);
+    set_steam_library_result(app, "busy", |i18n| tr!(i18n, "steamLibrary.adding"));
     let args = json!({ "appId": app_id, "appName": app_name, "exePath": exe_path, "startDir": derive_start_dir(&exe_path), "launchOptions": launch_options, "closeSteam": close_steam });
     app.tasks.call("steam_library_add", args, move |app, result: Result<Value, String>| {
         app.ui.set_disabled("btn-steam-add", false);
@@ -265,23 +258,27 @@ fn perform_steam_library_add(app: &mut App, close_steam: bool) {
             Ok(result) => {
                 let grid = result["grid_files"].as_array().map(Vec::len).unwrap_or(0);
                 let restarted = result["steam_restarted"].as_bool().unwrap_or(false);
-                let mut message = format!(
-                    "{}\n\n{}",
-                    t!(app, if restarted { "steamLibrary.successRestarted" } else { "steamLibrary.success" }, name = app_name),
-                    t!(app, "steamLibrary.gridArtCount", count = grid)
-                );
-                if exe_path.to_lowercase().ends_with(".exe") {
-                    message.push('\n');
-                    message.push_str(app.i18n.t("steamLibrary.protonNote"));
-                }
-                set_steam_library_result(app, "success", message);
+                let proton = exe_path.to_lowercase().ends_with(".exe");
+                let name = app_name.clone();
+                set_steam_library_result(app, "success", move |i18n| {
+                    let mut message = format!(
+                        "{}\n\n{}",
+                        tr!(i18n, if restarted { "steamLibrary.successRestarted" } else { "steamLibrary.success" }, name = name),
+                        tr!(i18n, "steamLibrary.gridArtCount", count = grid)
+                    );
+                    if proton {
+                        message.push('\n');
+                        message.push_str(i18n.t("steamLibrary.protonNote"));
+                    }
+                    message
+                });
                 app.emit_event("library_added", json!({ "from": "step", "ok": true, "restarted": restarted, "grid": grid > 0 }));
                 switch_steam_button_to_next(app);
             }
             Err(error) if error == "STEAM_RUNNING" => show_steam_running_prompt(app),
             Err(error) => {
-                let text = t!(app, "steamLibrary.error", message = app.i18n.localize_error(&error));
-                set_steam_library_result(app, "error", text);
+                let shown = error.clone();
+                set_steam_library_result(app, "error", move |i18n| tr!(i18n, "steamLibrary.error", message = i18n.localize_error(&shown)));
                 app.emit_event("library_added", json!({ "from": "step", "ok": false }));
                 telemetry::report_error(app, "steam_library", Some(&error), None);
             }
@@ -301,8 +298,7 @@ pub fn go_to_shortcut_step(app: &mut App) {
 
 fn reset_shortcut_footer(app: &mut App) {
     app.ui.set_disabled("btn-create-shortcuts", false);
-    let label = t!(app, "shortcut.createShortcuts");
-    app.ui.set_text("btn-create-shortcuts", label);
+    app.ui.set_text_with(&app.i18n, "btn-create-shortcuts", |i18n| tr!(i18n, "shortcut.createShortcuts"));
     app.ui.show("btn-shortcut-skip");
 }
 
@@ -322,12 +318,10 @@ fn create_shortcuts(app: &mut App) {
     let desktop = app.ui.checked("shortcut-desktop");
     let start_menu = app.ui.checked("shortcut-startmenu");
     if !desktop && !start_menu {
-        let text = t!(app, "shortcut.noLocation");
-        return show_shortcut_status(app, false, text);
+        return show_shortcut_status(app, false, |i18n| tr!(i18n, "shortcut.noLocation"));
     }
     app.ui.set_disabled("btn-create-shortcuts", true);
-    let creating = t!(app, "shortcut.creating");
-    app.ui.set_text("btn-create-shortcuts", creating);
+    app.ui.set_text_with(&app.i18n, "btn-create-shortcuts", |i18n| tr!(i18n, "shortcut.creating"));
     let game_name = app.state.game_name.clone().unwrap_or_else(|| "Game".to_string());
     let args = json!({ "exePath": exe_path, "gameName": game_name, "iconPath": null, "createDesktop": desktop, "createStartMenu": start_menu });
     app.tasks.call("create_shortcuts", args, move |app, result: Result<Value, String>| {
@@ -335,37 +329,36 @@ fn create_shortcuts(app: &mut App) {
         let result = match result {
             Ok(result) => result,
             Err(error) => {
-                let text = t!(app, "shortcut.failed", message = app.i18n.localize_error(&error));
-                show_shortcut_status(app, false, text);
-                let label = t!(app, "shortcut.createShortcuts");
-                return app.ui.set_text("btn-create-shortcuts", label);
+                show_shortcut_status(app, false, move |i18n| tr!(i18n, "shortcut.failed", message = i18n.localize_error(&error)));
+                return app.ui.set_text_with(&app.i18n, "btn-create-shortcuts", |i18n| tr!(i18n, "shortcut.createShortcuts"));
             }
         };
         let (made_desktop, made_start) = (result["desktop"].as_bool().unwrap_or(false), result["startMenu"].as_bool().unwrap_or(false));
-        let mut messages = Vec::new();
-        if made_desktop {
-            messages.push(t!(app, "shortcut.desktopCreated"));
-        }
-        if made_start {
-            messages.push(t!(app, "shortcut.startMenuCreated"));
-        }
         let errors: Vec<String> = result["errors"].as_array().map(|list| list.iter().filter_map(|e| e.as_str().map(str::to_string)).collect()).unwrap_or_default();
-        if !errors.is_empty() {
-            messages.push(t!(app, "shortcut.errors", list = errors.join(", ")));
-        }
+        let messages = move |i18n: &I18n| {
+            let mut messages = Vec::new();
+            if made_desktop {
+                messages.push(tr!(i18n, "shortcut.desktopCreated"));
+            }
+            if made_start {
+                messages.push(tr!(i18n, "shortcut.startMenuCreated"));
+            }
+            if !errors.is_empty() {
+                messages.push(tr!(i18n, "shortcut.errors", list = errors.join(", ")));
+            }
+            format!("{}.", messages.join(". "))
+        };
         let all_good = (!desktop || made_desktop) && (!start_menu || made_start);
         if all_good {
             app.emit_event("shortcut_created", json!({ "desktop": made_desktop, "start_menu": made_start }));
         }
-        show_shortcut_status(app, all_good, format!("{}.", messages.join(". ")));
+        show_shortcut_status(app, all_good, messages);
         if all_good {
             app.state.shortcuts_created = true;
-            let next = t!(app, "common.next");
-            app.ui.set_text("btn-create-shortcuts", next);
+            app.ui.set_text_with(&app.i18n, "btn-create-shortcuts", |i18n| tr!(i18n, "common.next"));
             app.ui.hide("btn-shortcut-skip");
         } else {
-            let label = t!(app, "shortcut.createShortcuts");
-            app.ui.set_text("btn-create-shortcuts", label);
+            app.ui.set_text_with(&app.i18n, "btn-create-shortcuts", |i18n| tr!(i18n, "shortcut.createShortcuts"));
         }
         if app.ui.checked("shortcut-steam-library") && app.state.steam_library_supported {
             add_to_steam_library_from_shortcut_step(app, exe_path);
@@ -373,9 +366,12 @@ fn create_shortcuts(app: &mut App) {
     });
 }
 
-fn append_shortcut_status(app: &mut App, message: String) {
-    let existing = app.ui.text("shortcut-status").unwrap_or("").to_string();
-    app.ui.set_text("shortcut-status", if existing.is_empty() { message } else { format!("{existing}\n\n{message}") });
+fn append_shortcut_status(app: &mut App, message: impl Fn(&I18n) -> String + 'static) {
+    let existing = app.ui.text_recipe("shortcut-status");
+    app.ui.set_text_with(&app.i18n, "shortcut-status", move |i18n| {
+        let existing = existing(i18n);
+        if existing.is_empty() { message(i18n) } else { format!("{existing}\n\n{}", message(i18n)) }
+    });
 }
 
 fn add_to_steam_library_from_shortcut_step(app: &mut App, exe_path: String) {
@@ -385,22 +381,20 @@ fn add_to_steam_library_from_shortcut_step(app: &mut App, exe_path: String) {
     app.tasks.call("steam_library_add", args, move |app, result: Result<Value, String>| match result {
         Ok(result) => {
             let grid = result["grid_files"].as_array().map(Vec::len).unwrap_or(0);
-            let message = format!("{} ({})", t!(app, "steamLibrary.success", name = app_name), t!(app, "steamLibrary.gridArtCount", count = grid));
             app.emit_event("library_added", json!({ "from": "shortcuts", "ok": true, "restarted": false, "grid": grid > 0 }));
-            append_shortcut_status(app, message);
+            append_shortcut_status(app, move |i18n| format!("{} ({})", tr!(i18n, "steamLibrary.success", name = app_name), tr!(i18n, "steamLibrary.gridArtCount", count = grid)));
         }
         Err(error) => {
             app.emit_event("library_added", json!({ "from": "shortcuts", "ok": false }));
             telemetry::report_error(app, "steam_library", Some(&error), None);
-            let message = t!(app, "steamLibrary.error", message = app.i18n.localize_error(&error));
-            append_shortcut_status(app, message);
+            append_shortcut_status(app, move |i18n| tr!(i18n, "steamLibrary.error", message = i18n.localize_error(&error)));
         }
     });
 }
 
-fn show_shortcut_status(app: &mut App, success: bool, message: String) {
+fn show_shortcut_status(app: &mut App, success: bool, message: impl Fn(&I18n) -> String + 'static) {
     app.ui.set_classes("shortcut-status", &["completion-message", if success { "completion-message--success" } else { "completion-message--error" }]);
-    app.ui.set_text("shortcut-status", message);
+    app.ui.set_text_with(&app.i18n, "shortcut-status", message);
 }
 
 fn update_create_shortcuts_button(app: &mut App) {

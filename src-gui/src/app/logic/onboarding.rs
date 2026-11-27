@@ -4,7 +4,7 @@ use super::ui::Next;
 use super::util::{date_medium, opt_str, parse_date, str_of};
 use super::{sources, steps, updater};
 use crate::app::App;
-use crate::t;
+use crate::tr;
 
 const REPO_URL: &str = "https://github.com/MCbabel/Steam-Manifest-Downloader";
 const FEEDBACK_MIN_DOWNLOADS: usize = 3;
@@ -46,8 +46,11 @@ pub fn show_welcome_if_needed(app: &mut App, next: Next) {
     if app.language_stored {
         return next(app);
     }
-    let location = if app.state.default_download_dir.is_empty() { t!(app, "welcome.locationUnset") } else { app.state.default_download_dir.clone() };
-    app.ui.set_text("welcome-location-path", location);
+    if app.state.default_download_dir.is_empty() {
+        app.ui.set_text_with(&app.i18n, "welcome-location-path", |i18n| i18n.t("welcome.locationUnset").to_string());
+    } else {
+        app.ui.set_text("welcome-location-path", app.state.default_download_dir.clone());
+    }
     app.emit_event("welcome_shown", Value::Null);
     app.state.boot_next = Some(next);
     app.ui.show("welcome-modal");
@@ -72,10 +75,10 @@ pub fn show_whats_new_if_needed(app: &mut App, next: Next) {
         if notes.is_empty() {
             return next(app);
         }
-        let title = t!(app, "whatsNew.title", version = format!("v{}", str_of(&info, "version")));
-        app.ui.set_text("whats-new-title", title);
-        let date = opt_str(&info, "date").and_then(|date| parse_date(&date)).map(|date| date_medium(app.i18n.code(), &date)).unwrap_or_default();
-        app.ui.set_text("whats-new-date", date);
+        let version = format!("v{}", str_of(&info, "version"));
+        app.ui.set_text_with(&app.i18n, "whats-new-title", move |i18n| tr!(i18n, "whatsNew.title", version = version));
+        let date = opt_str(&info, "date").and_then(|date| parse_date(&date));
+        app.ui.set_text_with(&app.i18n, "whats-new-date", move |i18n| date.as_ref().map(|date| date_medium(i18n.code(), date)).unwrap_or_default());
         app.ui.set_html("whats-new-notes", notes);
         app.emit_event("whats_new_shown", Value::Null);
         app.state.whats_new_url = opt_str(&info, "releaseUrl");

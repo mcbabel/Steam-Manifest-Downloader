@@ -12,7 +12,7 @@ use crate::app::App;
 use crate::dom::{el, Dom};
 use crate::images::Status;
 use crate::style::selector::{CHECKED, HAS_CHECKED};
-use crate::t;
+use crate::{t, tr};
 
 const VIEW_KEY: &str = "smd.historyView";
 const KINDS: [&str; 5] = ["complete", "partial", "resumable", "cancelled", "failed"];
@@ -134,12 +134,11 @@ fn play_failed(app: &mut App, error: &str) {
     if error.contains("WINDOWS_GAME_NEEDS_PROTON") || error.contains("WINDOWS_GAME_NEEDS_WINE_MAC") {
         let key = if error.contains("WINDOWS_GAME_NEEDS_WINE_MAC") { "history.playNeedsWineMac" } else { "history.playNeedsProton" };
         telemetry::report_error(app, "play", None, Some(key));
-        let text = t!(app, key);
-        show_history_banner(app, text, 12000, "error");
+        show_history_banner(app, move |i18n| i18n.t(key).to_string(), 12000, "error");
     } else {
         telemetry::report_error(app, "play", Some(error), None);
-        let text = t!(app, "history.playFailed", message = app.i18n.localize_error(error));
-        show_history_banner(app, text, 6000, "error");
+        let error = error.to_string();
+        show_history_banner(app, move |i18n| tr!(i18n, "history.playFailed", message = i18n.localize_error(&error)), 6000, "error");
     }
 }
 
@@ -155,8 +154,7 @@ fn launch(app: &mut App, entry: Value, exe: String, chosen: bool) {
                 _ => "history.playStarted",
             };
             let name = opt_str(&entry, "game_name").unwrap_or_else(|| format!("App {}", str_of(&entry, "app_id")));
-            let text = t!(app, key, name = name);
-            show_history_banner(app, text, 5000, "success");
+            show_history_banner(app, move |i18n| tr!(i18n, key, name = name), 5000, "success");
         }
         Err(error) => play_failed(app, &error),
     });
@@ -177,8 +175,8 @@ fn play_game(app: &mut App, entry: Value, choose: bool) {
                 Err(error) => return play_failed(app, &error),
             };
             if candidates.is_empty() {
-                let text = t!(app, if entry["status"] == "partial" { "history.playNoExePartial" } else { "history.playNoExe" });
-                return show_history_banner(app, text, 9000, "error");
+                let key = if entry["status"] == "partial" { "history.playNoExePartial" } else { "history.playNoExe" };
+                return show_history_banner(app, move |i18n| i18n.t(key).to_string(), 9000, "error");
             }
             if candidates.len() == 1 && !choose {
                 let exe = str_of(&candidates[0], "path");
@@ -277,8 +275,8 @@ fn sync_history_sort(app: &mut App) {
     for value in SORTS {
         app.ui.set_class(&format!("history-sort-{value}"), "is-active", value == sort);
     }
-    let label = t!(app, &format!("history.sort{}", super::util::capitalize(&sort)));
-    app.ui.set_text("history-sort-label", label);
+    let key = format!("history.sort{}", super::util::capitalize(&sort));
+    app.ui.set_text_with(&app.i18n, "history-sort-label", move |i18n| i18n.t(&key).to_string());
 }
 
 fn choose_history_sort(app: &mut App, value: &str) {
@@ -470,11 +468,10 @@ fn show_history_clear_confirm(app: &mut App) {
     app.ui.set_hidden("history-clear-resumable-warning", resumable == 0);
     app.ui.set_checked("history-clear-delete-files", false);
     if resumable > 0 {
-        let warning = t!(app, "modals.historyClear.resumableWarning", count = resumable);
-        app.ui.set_html("history-clear-resumable-text", warning);
+        app.ui.set_html_with(&app.i18n, "history-clear-resumable-text", move |i18n| tr!(i18n, "modals.historyClear.resumableWarning", count = resumable));
     }
-    let body = t!(app, if resumable > 0 { "modals.historyClear.bodyShort" } else { "modals.historyClear.body" });
-    app.ui.set_html("history-clear-body", body);
+    let body = if resumable > 0 { "modals.historyClear.bodyShort" } else { "modals.historyClear.body" };
+    app.ui.set_html_with(&app.i18n, "history-clear-body", move |i18n| i18n.t(body).to_string());
     app.ui.show("history-clear-modal");
 }
 
@@ -488,10 +485,13 @@ fn show_history_remove_confirm(app: &mut App, id: String, resumable: bool) {
     app.state.history.remove_id = Some(id);
     app.state.history.remove_resumable = resumable;
     let suffix = if resumable { "Resumable" } else { "" };
-    let (title, body, yes) = (t!(app, &format!("modals.historyRemove.title{suffix}")), t!(app, &format!("modals.historyRemove.body{suffix}")), t!(app, &format!("modals.historyRemove.yes{suffix}")));
-    app.ui.set_html("history-remove-modal-title", title);
-    app.ui.set_html("history-remove-body", body);
-    app.ui.set_text("btn-history-remove-yes", yes);
+    let key = |name: &str| -> Box<dyn Fn(&crate::i18n::I18n) -> String> {
+        let key = format!("modals.historyRemove.{name}{suffix}");
+        Box::new(move |i18n| i18n.t(&key).to_string())
+    };
+    app.ui.set_html_with(&app.i18n, "history-remove-modal-title", key("title"));
+    app.ui.set_html_with(&app.i18n, "history-remove-body", key("body"));
+    app.ui.set_text_with(&app.i18n, "btn-history-remove-yes", key("yes"));
     app.ui.show("history-remove-modal");
 }
 
@@ -502,8 +502,8 @@ fn confirm_history_remove(app: &mut App) {
     app.tasks.call("remove_history_entry", json!({ "entryId": id, "deleteFiles": delete }), move |app, result: Result<Value, String>| after_change(app, result, json!({ "action": "remove", "delete_files": delete })));
 }
 
-pub fn show_history_banner(app: &mut App, text: String, duration_ms: u64, kind: &str) {
-    app.ui.set_text("history-banner", text);
+pub fn show_history_banner(app: &mut App, text: impl Fn(&crate::i18n::I18n) -> String + 'static, duration_ms: u64, kind: &str) {
+    app.ui.set_text_with(&app.i18n, "history-banner", text);
     app.ui.show("history-banner");
     app.ui.set_class("history-banner", "history-banner--success", kind == "success");
     app.state.history_banner_timer += 1;
@@ -528,8 +528,7 @@ pub fn show_folder_missing(app: &mut App) {
     if app.ui.hidden("history-modal") {
         open_history(app);
     }
-    let text = t!(app, "modals.folderMissing.body");
-    show_history_banner(app, text, 6000, "error");
+    show_history_banner(app, |i18n| i18n.t("modals.folderMissing.body").to_string(), 6000, "error");
 }
 
 fn entry_by_id(app: &App, id: &str) -> Option<Value> {

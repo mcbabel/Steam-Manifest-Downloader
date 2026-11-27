@@ -8,7 +8,8 @@ use super::{download_control, emulator, onboarding, queue, select, settings, sho
 use crate::app::state::Action;
 use crate::app::App;
 use crate::dom::{el, Dom};
-use crate::t;
+use crate::i18n::{I18n, Text};
+use crate::{t, tr};
 
 const PIPELINE_STEPS: [&str; 13] = [
     "checking_branch",
@@ -35,7 +36,7 @@ const TERMINAL_ELEMENTS: usize = 300;
 pub struct DepotProgress {
     pub depot_id: String,
     pub status: &'static str,
-    pub text: String,
+    pub text: Text,
 }
 
 #[derive(Default)]
@@ -64,8 +65,7 @@ fn set_bar(app: &mut App, id: &str, percent: f64) {
 
 pub fn init_progress_ui(app: &mut App, depots: &[Value]) {
     set_bar(app, "progress-bar-fill", 0.0);
-    let initializing = t!(app, "progress.initializing");
-    app.ui.set_text("progress-status", initializing);
+    app.ui.set_text_with(&app.i18n, "progress-status", |i18n| tr!(i18n, "progress.initializing"));
     app.state.terminal.clear();
     app.ui.hide("completion-message");
     ui::hide_next_steps(app, "failure-advice");
@@ -74,16 +74,14 @@ pub fn init_progress_ui(app: &mut App, depots: &[Value]) {
     app.ui.hide("btn-next-step");
     app.ui.show("btn-cancel");
     app.ui.set_disabled("btn-cancel", false);
-    let cancel = format!("{} <span>{}</span>", icon(ICON_X), escape_html(app.i18n.t("progress.cancel")));
-    app.ui.set_html("btn-cancel", cancel);
+    app.ui.set_html_with(&app.i18n, "btn-cancel", |i18n| format!("{} <span>{}</span>", icon(ICON_X), escape_html(i18n.t("progress.cancel"))));
     app.state.paused = false;
     app.state.last_skipped_shown = 0;
     reset_taskbar_progress(app);
     set_taskbar_progress(app, Some(0.0));
     let native = app.state.current_engine.as_deref() == Some("native");
     app.ui.set_hidden("btn-pause", !native);
-    let pause = t!(app, "progress.pause");
-    app.ui.set_text("btn-pause", pause);
+    app.ui.set_text_with(&app.i18n, "btn-pause", |i18n| tr!(i18n, "progress.pause"));
     app.ui.set_disabled("btn-pause", false);
     app.ui.set_hidden("native-alpha-banner", !native);
     app.ui.hide("disk-space-info");
@@ -91,14 +89,13 @@ pub fn init_progress_ui(app: &mut App, depots: &[Value]) {
     app.ui.set_text("depot-progress-text", "0%");
     app.ui.hide("download-speed-info");
     app.state.speed.stale = false;
-    let waiting = t!(app, "progress.depotWaiting");
+    let waiting = Text::new(&app.i18n, |i18n| tr!(i18n, "progress.depotWaiting"));
     app.state.depot_progress = depots.iter().map(|depot| DepotProgress { depot_id: str_of(depot, "depotId"), status: "pending", text: waiting.clone() }).collect();
 }
 
 pub fn connect_progress_listener(app: &mut App) {
     app.state.progress_listening = true;
-    let line = t!(app, "progress.connected");
-    append_terminal_line(app, line, "info");
+    append_terminal_text(app, "info", |i18n| tr!(i18n, "progress.connected"));
 }
 
 pub fn cleanup_progress_listener(app: &mut App) {
@@ -126,8 +123,7 @@ pub fn handle_progress_message(app: &mut App, msg: Value) {
         }
         "output" => handle_output(app, &msg),
         "depot_complete" => {
-            let text = t!(app, "progress.depotComplete");
-            update_depot_status(app, &str_of(&msg, "depotId"), "done", text);
+            update_depot_status(app, &str_of(&msg, "depotId"), "done", |i18n| tr!(i18n, "progress.depotComplete"));
             update_overall_progress(app, msg["current"].as_f64().unwrap_or(0.0), msg["total"].as_f64().unwrap_or(0.0));
             update_depot_download_progress(app, 100.0);
         }
@@ -148,61 +144,63 @@ fn handle_status_update(app: &mut App, msg: &Value) {
     let native = app.state.current_engine.as_deref() == Some("native");
     match step {
         "checking_branch" => {
-            let text = t!(app, "progress.checkingBranch", appId = str_of(msg, "appId"));
-            app.ui.set_text("progress-status", text.clone());
-            append_terminal_line(app, text, "info");
+            let app_id = str_of(msg, "appId");
+            let text = move |i18n: &I18n| tr!(i18n, "progress.checkingBranch", appId = app_id);
+            set_status_text(app, text.clone());
+            append_terminal_text(app, "info", text);
         }
         "branch_found" => {
-            let text = if msg["key"].is_string() { event_text(app, msg) } else { t!(app, "progress.branchFound", info = str_of(msg, "lastUpdated")) };
-            append_terminal_line(app, format!("✓ {text}"), "success");
+            let msg = msg.clone();
+            append_terminal_text(app, "success", move |i18n| {
+                let text = if msg["key"].is_string() { event_text_in(i18n, &msg) } else { tr!(i18n, "progress.branchFound", info = str_of(&msg, "lastUpdated")) };
+                format!("✓ {text}")
+            });
         }
         "manifest_hub_rate_limited" | "retrying_depot" | "depot_up_to_date" | "removed_stale_files" => {
             if !str_of(msg, "message").is_empty() {
                 let kind = if matches!(step, "manifest_hub_rate_limited" | "retrying_depot") { "warn" } else { "info" };
-                let text = event_text(app, msg);
-                append_terminal_line(app, text, kind);
+                let msg = msg.clone();
+                append_terminal_text(app, kind, move |i18n| event_text_in(i18n, &msg));
             }
         }
         "downloading_manifests" => {
-            let text = t!(app, "progress.manifestsStart", total = str_of(msg, "total"));
-            app.ui.set_text("progress-status", text);
+            let total = str_of(msg, "total");
+            set_status_text(app, move |i18n| tr!(i18n, "progress.manifestsStart", total = total));
         }
         "downloading_manifest" => {
             let (current, total) = (msg["current"].as_f64().unwrap_or(0.0), msg["total"].as_f64().unwrap_or(0.0));
             if current > 0.0 && total > 0.0 {
-                let text = t!(app, "progress.manifestOne", current = current, total = total, depotId = depot_id);
-                app.ui.set_text("progress-status", text);
+                let depot = depot_id.clone();
+                set_status_text(app, move |i18n| tr!(i18n, "progress.manifestOne", current = current, total = total, depotId = depot));
                 update_overall_progress(app, current - 1.0, total * 2.0);
             }
-            let status = t!(app, "progress.depotManifest");
-            update_depot_status(app, &depot_id, "active", status);
+            update_depot_status(app, &depot_id, "active", |i18n| tr!(i18n, "progress.depotManifest"));
             let file = str_of(msg, "filename");
             if !file.is_empty() {
-                let line = t!(app, "progress.downloadingFile", file = file);
-                append_terminal_line(app, line, "info");
+                append_terminal_text(app, "info", move |i18n| tr!(i18n, "progress.downloadingFile", file = file));
             }
         }
         "downloading_manifest_hub" => {
             let manifest_id = str_of(msg, "manifestId");
-            let text = t!(app, "progress.customManifest", depotId = depot_id);
-            app.ui.set_text("progress-status", text);
-            let status = t!(app, "progress.customManifestStatus", id = manifest_id);
-            update_depot_status(app, &depot_id, "active", status);
-            let line = t!(app, "progress.customManifestLine", depotId = depot_id, manifestId = manifest_id);
-            append_terminal_line(app, line, "info");
+            let depot = depot_id.clone();
+            set_status_text(app, move |i18n| tr!(i18n, "progress.customManifest", depotId = depot));
+            let shown_id = manifest_id.clone();
+            update_depot_status(app, &depot_id, "active", move |i18n| tr!(i18n, "progress.customManifestStatus", id = shown_id));
+            let depot = depot_id.clone();
+            append_terminal_text(app, "info", move |i18n| tr!(i18n, "progress.customManifestLine", depotId = depot, manifestId = manifest_id));
         }
         "generating_keys" => {
-            let text = t!(app, "progress.generatingKeys");
-            app.ui.set_text("progress-status", text.clone());
-            append_terminal_line(app, text, "info");
+            set_status_text(app, |i18n| tr!(i18n, "progress.generatingKeys"));
+            append_terminal_text(app, "info", |i18n| tr!(i18n, "progress.generatingKeys"));
         }
         "keys_generated" => {
-            let text = t!(app, "progress.keysGenerated", count = str_of(msg, "depotCount"));
-            append_terminal_line(app, format!("✓ {text}"), "success");
+            let count = str_of(msg, "depotCount");
+            append_terminal_text(app, "success", move |i18n| format!("✓ {}", tr!(i18n, "progress.keysGenerated", count = count)));
         }
         "starting_downloader" => {
-            let text = t!(app, if native { "progress.runningNativeStart" } else { "progress.runningDdmStart" }, total = str_of(msg, "total"));
-            app.ui.set_text("progress-status", text);
+            let total = str_of(msg, "total");
+            let key = if native { "progress.runningNativeStart" } else { "progress.runningDdmStart" };
+            set_status_text(app, move |i18n| tr!(i18n, key, total = total));
         }
         "running_downloader" => {
             let now = Instant::now();
@@ -221,17 +219,20 @@ fn handle_status_update(app: &mut App, msg: &Value) {
                 app.state.taskbar.depot_index = current;
                 app.state.taskbar.depot_total = total;
                 taskbar_depot_progress(app, 0.0);
-                let text = t!(app, if native { "progress.runningNative" } else { "progress.runningDdm" }, current = current, total = total, depotId = depot_id);
-                app.ui.set_text("progress-status", text);
+                let key = if native { "progress.runningNative" } else { "progress.runningDdm" };
+                let depot = depot_id.clone();
+                set_status_text(app, move |i18n| tr!(i18n, key, current = current, total = total, depotId = depot));
                 let base = if app.state.parsed_data.is_some() { app.state.selected_depots.len() as f64 } else { 0.0 };
                 update_overall_progress(app, base + current as f64 - 1.0, base + total as f64);
             }
-            let status = t!(app, "progress.depotDownloading");
-            update_depot_status(app, &depot_id, "active", status);
+            update_depot_status(app, &depot_id, "active", |i18n| tr!(i18n, "progress.depotDownloading"));
             let command = str_of(msg, "command");
             if !command.is_empty() {
-                let text = if msg["key"].is_string() { event_text(app, msg) } else { command };
-                append_terminal_line(app, format!("> {text}"), "info");
+                let msg = msg.clone();
+                append_terminal_text(app, "info", move |i18n| {
+                    let text = if msg["key"].is_string() { event_text_in(i18n, &msg) } else { command.clone() };
+                    format!("> {text}")
+                });
             }
         }
         _ => {}
@@ -239,33 +240,39 @@ fn handle_status_update(app: &mut App, msg: &Value) {
 }
 
 pub fn event_text(app: &App, msg: &Value) -> String {
+    event_text_in(&app.i18n, msg)
+}
+
+pub fn event_text_in(i18n: &I18n, msg: &Value) -> String {
     if let Some(key) = msg["key"].as_str() {
-        if app.i18n.has(key) {
-            let mut text = app.i18n.t(key).to_string();
+        if i18n.has(key) {
+            let mut text = i18n.t(key).to_string();
             if let Some(params) = msg["params"].as_object() {
                 for (name, value) in params {
                     let raw = value.as_str().map(str::to_string).unwrap_or_else(|| value.to_string());
-                    let shown = if name == "error" || name == "reason" { app.i18n.localize_error(&raw) } else { raw };
+                    let shown = if name == "error" || name == "reason" { i18n.localize_error(&raw) } else { raw };
                     text = text.replace(&format!("{{{name}}}"), &shown);
                 }
             }
             return text;
         }
     }
-    app.i18n.localize_error(&str_of(msg, "message"))
+    i18n.localize_error(&str_of(msg, "message"))
 }
 
 fn handle_manifest_source(app: &mut App, msg: &Value) {
     let source = str_of(msg, "source");
-    let label_key = format!("events.src.label.{source}");
-    let label = if app.i18n.has(&label_key) { app.i18n.t(&label_key).to_string() } else if source.is_empty() { "?".to_string() } else { source.clone() };
-    let text = t!(app, "events.line", label = label, depot = str_of(msg, "depotId"), text = event_text(app, msg));
     let kind = match source.as_str() {
         "manifesthub_fallback" => "warn",
         "manifesthub_unavailable" => "stderr",
         _ => "info",
     };
-    append_terminal_line(app, text, kind);
+    let (shown_source, msg) = (source.clone(), msg.clone());
+    append_terminal_text(app, kind, move |i18n| {
+        let label_key = format!("events.src.label.{shown_source}");
+        let label = if i18n.has(&label_key) { i18n.t(&label_key).to_string() } else if shown_source.is_empty() { "?".to_string() } else { shown_source.clone() };
+        tr!(i18n, "events.line", label = label, depot = str_of(&msg, "depotId"), text = event_text_in(i18n, &msg))
+    });
     if source == "manifesthub_unavailable" {
         app.state.suggest_mh_key = true;
     }
@@ -284,8 +291,7 @@ fn handle_output(app: &mut App, msg: &Value) {
                 if milestone > app.state.last_skipped_shown {
                     app.state.last_skipped_shown = milestone;
                     let mb = format!("{:.1}", msg["skippedBytes"].as_f64().unwrap_or(0.0) / (1024.0 * 1024.0));
-                    let line = t!(app, "progress.resumedChunks", count = skipped, mb = mb);
-                    append_terminal_line(app, format!("✓ {line}"), "success");
+                    append_terminal_text(app, "success", move |i18n| format!("✓ {}", tr!(i18n, "progress.resumedChunks", count = skipped, mb = mb)));
                 }
             }
             return;
@@ -529,12 +535,13 @@ fn handle_complete(app: &mut App, msg: &Value) {
         let ok = results.iter().filter(|r| r["success"].as_bool().unwrap_or(false)).count();
         set_bar(app, "progress-bar-fill", ((ok as f64 / results.len() as f64) * 100.0).round());
     }
-    let status = if all_ok {
-        format!(r#"<span class="status-success">{} {}</span>"#, icon(ICON_CHECK_CIRCLE), escape_html(app.i18n.t("progress.statusComplete")))
-    } else {
-        format!(r#"<span class="status-warning">{} {}</span>"#, icon(ICON_ALERT_TRIANGLE), escape_html(app.i18n.t("progress.statusIncomplete")))
-    };
-    app.ui.set_html("progress-status", status);
+    app.ui.set_html_with(&app.i18n, "progress-status", move |i18n| {
+        if all_ok {
+            format!(r#"<span class="status-success">{} {}</span>"#, icon(ICON_CHECK_CIRCLE), escape_html(i18n.t("progress.statusComplete")))
+        } else {
+            format!(r#"<span class="status-warning">{} {}</span>"#, icon(ICON_ALERT_TRIANGLE), escape_html(i18n.t("progress.statusIncomplete")))
+        }
+    });
     if all_ok {
         update_depot_download_progress(app, 100.0);
     }
@@ -543,7 +550,8 @@ fn handle_complete(app: &mut App, msg: &Value) {
     app.emit_event("download_completed", props);
     build_pending_history_entry(app, msg);
     let summary = event_text(app, msg);
-    show_completion(app, all_ok, summary.clone());
+    let shown = msg.clone();
+    show_completion(app, all_ok, move |i18n| event_text_in(i18n, &shown));
     if all_ok {
         onboarding::maybe_show_feedback_prompt(app);
     } else {
@@ -551,14 +559,17 @@ fn handle_complete(app: &mut App, msg: &Value) {
     }
     for result in &results {
         let ok = result["success"].as_bool().unwrap_or(false);
-        let text = t!(app, if ok { "progress.depotComplete" } else { "progress.depotFailed" });
-        update_depot_status(app, &str_of(result, "depotId"), if ok { "done" } else { "error" }, text);
+        let key = if ok { "progress.depotComplete" } else { "progress.depotFailed" };
+        update_depot_status(app, &str_of(result, "depotId"), if ok { "done" } else { "error" }, move |i18n| tr!(i18n, key));
     }
-    append_terminal_line(app, format!("\n{summary}"), if all_ok { "success" } else { "error" });
+    let shown = msg.clone();
+    append_terminal_text(app, if all_ok { "success" } else { "error" }, move |i18n| format!("\n{}", event_text_in(i18n, &shown)));
     if app.state.repair_running {
         let repaired: f64 = results.iter().map(|r| r["downloadedBytes"].as_f64().unwrap_or(0.0)).sum();
-        let line = if repaired > 0.0 { t!(app, "progress.repairDone", size = format_bytes(repaired).unwrap_or_default()) } else { t!(app, "progress.repairClean") };
-        append_terminal_line(app, format!("✓ {line}"), "success");
+        append_terminal_text(app, "success", move |i18n| {
+            let line = if repaired > 0.0 { tr!(i18n, "progress.repairDone", size = format_bytes(repaired).unwrap_or_default()) } else { tr!(i18n, "progress.repairClean") };
+            format!("✓ {line}")
+        });
     }
     let game = app.state.game_name.clone().unwrap_or_else(|| t!(app, "common.game"));
     if all_ok {
@@ -579,12 +590,11 @@ fn handle_complete(app: &mut App, msg: &Value) {
 fn handle_error(app: &mut App, msg: &Value) {
     let depot_id = str_of(msg, "depotId");
     if !depot_id.is_empty() {
-        let text = t!(app, "progress.depotError");
-        update_depot_status(app, &depot_id, "error", text);
+        update_depot_status(app, &depot_id, "error", |i18n| tr!(i18n, "progress.depotError"));
     }
     let error_text = event_text(app, msg);
-    let line = t!(app, "progress.errorLine", message = error_text);
-    append_terminal_line(app, line, "error");
+    let shown = msg.clone();
+    append_terminal_text(app, "error", move |i18n| tr!(i18n, "progress.errorLine", message = event_text_in(i18n, &shown)));
     if !depot_id.is_empty() {
         return;
     }
@@ -593,7 +603,8 @@ fn handle_error(app: &mut App, msg: &Value) {
     let key = msg["key"].as_str().map(str::to_string).unwrap_or_else(|| telemetry::error_key_or_unmatched(&str_of(msg, "message")));
     let props = telemetry::merged([json!({ "success": false }), telemetry::job_context(app), msg["diag"].clone(), json!({ "err_key": key })]);
     app.emit_event("download_completed", props);
-    show_completion(app, false, error_text.clone());
+    let shown = msg.clone();
+    show_completion(app, false, move |i18n| event_text_in(i18n, &shown));
     show_failure_advice(app, &msg["advice"]);
     let (title, body) = (t!(app, "notifications.failedTitle"), t!(app, "notifications.failedBody", message = error_text));
     download_control::show_notification(app, title, body);
@@ -606,16 +617,17 @@ fn handle_error(app: &mut App, msg: &Value) {
 fn handle_cancelled(app: &mut App, msg: &Value) {
     app.state.speed.stale = false;
     set_bar(app, "progress-bar-fill", 0.0);
-    let status = t!(app, "progress.cancelledStatus");
-    app.ui.set_text("progress-status", status);
+    set_status_text(app, |i18n| tr!(i18n, "progress.cancelledStatus"));
     app.ui.hide("download-speed-info");
-    let localized = match msg["step"].as_str() {
-        Some("cancelled_kept") => t!(app, "progress.cancelledKept"),
-        Some("cancelled_cleanup") => t!(app, "progress.cancelledCleanup"),
-        _ if !str_of(msg, "message").is_empty() => event_text(app, msg),
-        _ => t!(app, "progress.cancelledCleanup"),
+    let shown = msg.clone();
+    let cancelled = move |i18n: &I18n| match shown["step"].as_str() {
+        Some("cancelled_kept") => tr!(i18n, "progress.cancelledKept"),
+        Some("cancelled_cleanup") => tr!(i18n, "progress.cancelledCleanup"),
+        _ if !str_of(&shown, "message").is_empty() => event_text_in(i18n, &shown),
+        _ => tr!(i18n, "progress.cancelledCleanup"),
     };
-    append_terminal_line(app, format!("\n{localized}"), "error");
+    let line = cancelled.clone();
+    append_terminal_text(app, "error", move |i18n| format!("\n{}", line(i18n)));
     let props = telemetry::merged([
         json!({ "success": false }),
         telemetry::job_context(app),
@@ -629,15 +641,38 @@ fn handle_cancelled(app: &mut App, msg: &Value) {
         msg["diag"].clone(),
     ]);
     app.emit_event("download_completed", props);
-    show_completion(app, false, localized);
+    show_completion(app, false, cancelled);
     cleanup_progress_listener(app);
     queue::queue_after_download(app, "cancelled");
 }
 
-fn update_depot_status(app: &mut App, depot_id: &str, status: &'static str, text: String) {
+fn update_depot_status(app: &mut App, depot_id: &str, status: &'static str, text: impl Fn(&I18n) -> String + 'static) {
+    let text = Text::new(&app.i18n, text);
     if let Some(item) = app.state.depot_progress.iter_mut().find(|item| item.depot_id == depot_id) {
         item.status = status;
         item.text = text;
+    }
+}
+
+fn set_status_text(app: &mut App, text: impl Fn(&I18n) -> String + 'static) {
+    app.ui.set_text_with(&app.i18n, "progress-status", text);
+}
+
+pub fn language_changed(app: &mut App) {
+    let App { state, i18n, .. } = app;
+    for (_, line) in state.terminal.iter_mut() {
+        line.relocalize(i18n);
+    }
+    for item in state.depot_progress.iter_mut() {
+        item.text.relocalize(i18n);
+    }
+    if let Some(hint) = state.mh_hint.as_mut() {
+        hint.relocalize(i18n);
+    }
+    app.state.taskbar.key.clear();
+    let percent = app.state.taskbar.percent.map(f64::from);
+    if percent.is_some() {
+        set_taskbar_progress(app, percent);
     }
 }
 
@@ -649,15 +684,22 @@ fn update_overall_progress(app: &mut App, current: f64, total: f64) {
 }
 
 pub fn append_terminal_line(app: &mut App, text: impl Into<String>, kind: &'static str) {
-    app.state.terminal.push((kind, text.into()));
+    app.state.terminal.push((kind, Text::fixed(text)));
     app.state.terminal_scroll = true;
 }
 
-pub fn show_completion(app: &mut App, success: bool, message: String) {
+pub fn append_terminal_text(app: &mut App, kind: &'static str, text: impl Fn(&I18n) -> String + 'static) {
+    let text = Text::new(&app.i18n, text);
+    app.state.terminal.push((kind, text));
+    app.state.terminal_scroll = true;
+}
+
+pub fn show_completion(app: &mut App, success: bool, message: impl Fn(&I18n) -> String + 'static) {
     reset_taskbar_progress(app);
     app.state.job_id = None;
     app.ui.set_classes("completion-message", &["completion-message", if success { "completion-message--success" } else { "completion-message--error" }]);
-    app.ui.set_text("completion-message", message.clone());
+    app.ui.set_text_with(&app.i18n, "completion-message", message);
+    let message = app.ui.text("completion-message").unwrap_or_default().to_string();
     app.ui.hide("btn-cancel");
     app.ui.hide("btn-pause");
     app.state.download_failed = !success;
@@ -667,8 +709,7 @@ pub fn show_completion(app: &mut App, success: bool, message: String) {
     if success {
         emulator::update_next_button_text(app);
     } else {
-        let back = t!(app, "progress.backToSelection");
-        app.ui.set_text("btn-next-step", back);
+        app.ui.set_text_with(&app.i18n, "btn-next-step", |i18n| tr!(i18n, "progress.backToSelection"));
     }
 }
 
@@ -704,23 +745,26 @@ fn show_failure_advice(app: &mut App, advice: &Value) {
     for action in advice["actions"].as_array().into_iter().flatten().filter_map(Value::as_str) {
         let Some(run) = advice_action(action) else { continue };
         let (advice_id, name) = (id.clone(), action.to_string());
+        let label_key = format!("advice.actions.{action}");
         actions.push((
-            t!(app, &format!("advice.actions.{action}")),
+            Text::new(&app.i18n, move |i18n| tr!(i18n, &label_key)),
             ui::action(move |app| {
                 app.emit_event("advice_action", json!({ "advice": advice_id, "action": name }));
                 run(app);
             }),
         ));
     }
-    let (title, text) = (t!(app, &format!("advice.{id}.title")), t!(app, &format!("advice.{id}.text")));
+    let (title_key, text_key) = (format!("advice.{id}.title"), format!("advice.{id}.text"));
+    let title = Text::new(&app.i18n, move |i18n| tr!(i18n, &title_key));
+    let text = Text::new(&app.i18n, move |i18n| tr!(i18n, &text_key));
     ui::render_next_steps(app, "failure-advice", title, text, true, actions);
     app.ui.show("failure-advice");
     app.ui.scroll_into_view("failure-advice");
     app.emit_event("advice_shown", json!({ "advice": id }));
 }
 
-fn show_mh_hint(app: &mut App, key: &str) {
-    app.state.mh_hint = Some(t!(app, key));
+fn show_mh_hint(app: &mut App, key: &'static str) {
+    app.state.mh_hint = Some(Text::new(&app.i18n, move |i18n| tr!(i18n, key)));
     app.ui.add_class("mh-apikey", "dd-path__input--error");
     app.ui.request_focus("mh-apikey");
 }
@@ -755,8 +799,7 @@ pub fn render_update_notice(app: &mut App, step: u8) {
     match active_update_dir(app, &app_id) {
         Some(dir) if step == 2 => {
             let key = if active_repair(app, &app_id).is_some() { "select.repairNotice" } else { "select.updateNotice" };
-            let html = t!(app, key, path = escape_html(&dir));
-            app.ui.set_html("update-mode-notice", html);
+            app.ui.set_html_with(&app.i18n, "update-mode-notice", move |i18n| tr!(i18n, key, path = escape_html(&dir)));
             app.ui.show("update-mode-notice");
         }
         _ => app.ui.hide("update-mode-notice"),
@@ -854,7 +897,7 @@ pub fn fill(app: &mut App, id: &'static str, dom: &mut Dom<'_>) -> bool {
                         r#"<div class="depot-progress-item" id="depot-progress-{id}"><div class="depot-progress-item__icon depot-progress-item__icon--{status}">{glyph}</div><div class="depot-progress-item__label">Depot {id}</div><div class="depot-progress-item__status">{text}</div></div>"#,
                         id = escape_html(&item.depot_id),
                         status = item.status,
-                        text = escape_html(&item.text),
+                        text = escape_html(item.text.as_str()),
                     )
                 })
                 .collect();
@@ -877,13 +920,13 @@ pub fn fill(app: &mut App, id: &'static str, dom: &mut Dom<'_>) -> bool {
                     "success" => "div.terminal__line--success",
                     _ => "div.terminal__line--stdout",
                 };
-                dom.el(el(element).scroll_into_view(index == last && app.state.terminal_scroll), |dom| dom.text(text));
+                dom.el(el(element).scroll_into_view(index == last && app.state.terminal_scroll), |dom| dom.text(text.as_str()));
             }
             app.state.terminal_scroll = false;
         }
         "mh-apikey-required" => {
             if let Some(hint) = &app.state.mh_hint {
-                dom.el("p.dd-path__hint.dd-path__hint--error#mh-apikey-required", |dom| dom.text(hint));
+                dom.el("p.dd-path__hint.dd-path__hint--error#mh-apikey-required", |dom| dom.text(hint.as_str()));
             }
         }
         _ => return false,

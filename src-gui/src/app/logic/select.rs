@@ -8,7 +8,8 @@ use crate::app::state::{Depot, ParsedData};
 use crate::app::App;
 use crate::dom::{el, Dom};
 use crate::platform::FileFilter;
-use crate::t;
+use crate::i18n::{fixed, localized, I18n};
+use crate::{t, tr};
 
 pub const MH_APIKEY_STORAGE_KEY: &str = "manifestHubApiKey";
 
@@ -108,8 +109,8 @@ pub fn show_selection_step(app: &mut App) {
     let Some(data) = app.state.parsed_data.clone() else { return };
     render_denuvo_note(app, &data.main_app_id);
     app.ui.set_text("app-id-display", data.main_app_id.clone());
-    let found = t!(app, "select.depotsFound", count = data.depots.len());
-    app.ui.set_text("depot-count", found);
+    let count = data.depots.len();
+    app.ui.set_text_with(&app.i18n, "depot-count", move |i18n| tr!(i18n, "select.depotsFound", count = count));
 
     if app.state.mode != "search" || app.state.game_name.is_none() {
         fetch_game_info(app, data.main_app_id.clone());
@@ -248,8 +249,7 @@ fn mark_empty_manifest(app: &mut App, meta: &Value) {
     if !matches {
         return;
     }
-    let note = t!(app, "select.emptyManifest");
-    app.state.depot_empty_note.insert(id, note);
+    app.state.depot_empty_note.insert(id, localized(|i18n| tr!(i18n, "select.emptyManifest")));
 }
 
 fn latest_from_pics(depots: &[Value]) -> HashMap<String, String> {
@@ -280,8 +280,7 @@ fn apply_latest_manifests(app: &mut App, latest: &HashMap<String, String>, origi
         app.state.depot_latest.insert(id.clone());
         changed += 1;
     }
-    let note = if changed > 0 { t!(app, "select.latestApplied", count = changed) } else { t!(app, "select.latestNone") };
-    app.ui.set_text("latest-manifests-note", note);
+    app.ui.set_text_with(&app.i18n, "latest-manifests-note", move |i18n| if changed > 0 { tr!(i18n, "select.latestApplied", count = changed) } else { tr!(i18n, "select.latestNone") });
     app.ui.show("latest-manifests-note");
     if origin == "button" {
         let text = if changed > 0 { t!(app, "select.latestAppliedShort", count = changed) } else { t!(app, "select.latestNone") };
@@ -317,8 +316,8 @@ pub fn fetch_latest_manifests_for_all(app: &mut App) {
                 apply_latest_manifests(app, &latest, "button");
             }
             Err(error) => {
-                let note = t!(app, "depots.fetchLatestError", message = app.i18n.localize_error(&error));
-                app.ui.set_text("latest-manifests-note", note);
+                let shown = error.clone();
+                app.ui.set_text_with(&app.i18n, "latest-manifests-note", move |i18n| tr!(i18n, "depots.fetchLatestError", message = i18n.localize_error(&shown)));
                 app.ui.show("latest-manifests-note");
                 app.emit_event("manifest_tool", json!({ "action": "fetch_latest_all", "ok": false, "key": telemetry::error_key_or_unmatched(&error) }));
             }
@@ -402,31 +401,38 @@ fn depots_without_key(app: &App) -> Vec<Depot> {
     app.state.parsed_data.as_ref().map(|data| data.depots.iter().filter(|d| !depot_known_key(app, d) && !is_redist_depot(app, &d.depot_id)).cloned().collect()).unwrap_or_default()
 }
 
-fn set_steam_keys_offer(app: &mut App, html: String, tone: &str) {
+fn set_steam_keys_offer(app: &mut App, tone: &str, html: impl Fn(&crate::i18n::I18n) -> String + 'static) {
     let classes: &[&'static str] = match tone {
         "success" => &["steam-keys-offer", "steam-keys-offer--success"],
         "warning" => &["steam-keys-offer", "steam-keys-offer--warning"],
         _ => &["steam-keys-offer"],
     };
     app.ui.set_classes("steam-keys-offer", classes);
-    app.ui.set_hidden("steam-keys-offer", html.is_empty());
-    app.ui.set_html("steam-keys-offer", html);
+    app.ui.set_html_with(&app.i18n, "steam-keys-offer", html);
+    let empty = app.ui.html("steam-keys-offer").is_none_or(str::is_empty);
+    app.ui.set_hidden("steam-keys-offer", empty);
+}
+
+fn hide_steam_keys_offer(app: &mut App) {
+    set_steam_keys_offer(app, "", |_| String::new());
 }
 
 fn offer_steam_keys(app: &mut App) {
     let missing = depots_without_key(app);
-    let Some(data) = app.state.parsed_data.as_ref() else { return set_steam_keys_offer(app, String::new(), "") };
+    let Some(data) = app.state.parsed_data.as_ref() else { return hide_steam_keys_offer(app) };
     if missing.is_empty() || app.state.steam_keys_asked.as_deref() == Some(data.main_app_id.as_str()) {
-        return set_steam_keys_offer(app, String::new(), "");
+        return hide_steam_keys_offer(app);
     }
-    let html = format!(
-        r#"<span class="steam-keys-offer__text">{}</span><span class="steam-keys-offer__actions"><button class="btn btn--small btn--primary" data-click="steam-keys:look">{}</button><button class="btn btn--small btn--outline" data-click="steam-keys:file">{}</button><button class="btn btn--small btn--outline" data-click="steam-keys:no">{}</button></span>"#,
-        escape_html(&t!(app, "select.steamKeysOffer", count = missing.len())),
-        escape_html(app.i18n.t("select.steamKeysLook")),
-        escape_html(app.i18n.t("select.keysFromFile")),
-        escape_html(app.i18n.t("select.steamKeysNo")),
-    );
-    set_steam_keys_offer(app, html, "");
+    let count = missing.len();
+    set_steam_keys_offer(app, "", move |i18n| {
+        format!(
+            r#"<span class="steam-keys-offer__text">{}</span><span class="steam-keys-offer__actions"><button class="btn btn--small btn--primary" data-click="steam-keys:look">{}</button><button class="btn btn--small btn--outline" data-click="steam-keys:file">{}</button><button class="btn btn--small btn--outline" data-click="steam-keys:no">{}</button></span>"#,
+            escape_html(&tr!(i18n, "select.steamKeysOffer", count = count)),
+            escape_html(i18n.t("select.steamKeysLook")),
+            escape_html(i18n.t("select.keysFromFile")),
+            escape_html(i18n.t("select.steamKeysNo")),
+        )
+    });
 }
 
 fn apply_found_keys(app: &mut App, missing: &[Depot], keys: &Value) -> usize {
@@ -463,17 +469,15 @@ fn load_keys_from_file(app: &mut App) {
                 let found = apply_found_keys(app, &missing, &keys);
                 app.emit_event("key_file_used", json!({ "found": found, "missing": missing.len() - found, "where": "select" }));
                 if found > 0 {
-                    let text = escape_html(&t!(app, "select.keyFileFound", found = found, count = missing.len()));
-                    set_steam_keys_offer(app, text, "success");
+                    let count = missing.len();
+                    set_steam_keys_offer(app, "success", move |i18n| escape_html(&tr!(i18n, "select.keyFileFound", found = found, count = count)));
                     update_download_button(app);
                 } else {
-                    let text = escape_html(app.i18n.t("select.keyFileNone"));
-                    set_steam_keys_offer(app, text, "warning");
+                    set_steam_keys_offer(app, "warning", |i18n| escape_html(i18n.t("select.keyFileNone")));
                 }
             }
             Err(error) => {
-                let text = escape_html(&app.i18n.localize_error(&error));
-                set_steam_keys_offer(app, text, "warning");
+                set_steam_keys_offer(app, "warning", move |i18n| escape_html(&i18n.localize_error(&error)));
             }
         });
     });
@@ -493,15 +497,13 @@ fn look_for_steam_keys(app: &mut App) {
         let found = apply_found_keys(app, &missing, &result["keys"]);
         app.emit_event("steam_keys_used", json!({ "found": found, "missing": missing.len() - found }));
         if !result["steamFound"].as_bool().unwrap_or(false) {
-            let text = escape_html(app.i18n.t("select.steamKeysNoSteam"));
-            set_steam_keys_offer(app, text, "warning");
+            set_steam_keys_offer(app, "warning", |i18n| escape_html(i18n.t("select.steamKeysNoSteam")));
         } else if found > 0 {
-            let text = escape_html(&t!(app, "select.steamKeysFound", found = found, count = missing.len()));
-            set_steam_keys_offer(app, text, "success");
+            let count = missing.len();
+            set_steam_keys_offer(app, "success", move |i18n| escape_html(&tr!(i18n, "select.steamKeysFound", found = found, count = count)));
             update_download_button(app);
         } else {
-            let text = escape_html(app.i18n.t("select.steamKeysNone"));
-            set_steam_keys_offer(app, text, "warning");
+            set_steam_keys_offer(app, "warning", |i18n| escape_html(i18n.t("select.steamKeysNone")));
         }
     });
 }
@@ -527,14 +529,25 @@ pub fn sync_steam_buttons(app: &mut App) {
 fn sync_dlc_button(app: &mut App) {
     let show = app.state.steam_mode && app.state.depot_pics_list.is_some() && !candidate_dlc_depots(app).is_empty();
     app.ui.set_hidden("btn-auto-select-dlc", !show);
-    let label = t!(app, if app.state.depot_include_dlc == Some(true) { "select.autoSelectNoDlc" } else { "select.autoSelectDlc" });
-    app.ui.set_text("btn-auto-select-dlc", label);
+    let key = if app.state.depot_include_dlc == Some(true) { "select.autoSelectNoDlc" } else { "select.autoSelectDlc" };
+    app.ui.set_text_with(&app.i18n, "btn-auto-select-dlc", move |i18n| tr!(i18n, key));
+}
+
+fn tag_label(app: &App, key: &str) -> String {
+    match key.strip_prefix("steamLanguages.") {
+        Some(code) => steam_language_name(app, code),
+        None => app.i18n.t(key).to_string(),
+    }
 }
 
 pub fn steam_language_name(app: &App, code: &str) -> String {
+    steam_language_label(&app.i18n, code)
+}
+
+pub fn steam_language_label(i18n: &I18n, code: &str) -> String {
     let key = format!("steamLanguages.{code}");
-    if app.i18n.has(&key) {
-        app.i18n.t(&key).to_string()
+    if i18n.has(&key) {
+        i18n.t(&key).to_string()
     } else {
         capitalize(code)
     }
@@ -559,8 +572,7 @@ fn render_auto_select_note(app: &mut App, selection: &Value, total: usize) {
         return app.ui.hide("auto-select-note");
     }
     let count = selection["selected"].as_array().map(Vec::len).unwrap_or(0);
-    let title = t!(app, "select.autoSelectTitle", count = count, total = total);
-    app.ui.set_text("auto-select-title", title);
+    app.ui.set_text_with(&app.i18n, "auto-select-title", move |i18n| tr!(i18n, "select.autoSelectTitle", count = count, total = total));
     let mut counts: Vec<(String, usize)> = Vec::new();
     for entry in selection["skipped"].as_array().into_iter().flatten() {
         let reason = str_of(entry, "reason");
@@ -570,15 +582,19 @@ fn render_auto_select_note(app: &mut App, selection: &Value, total: usize) {
         }
     }
     let platform = platform_name(&str_of(selection, "platform"));
-    let mut parts = vec![format!("{} · {}", platform, steam_language_name(app, &str_of(selection, "language")))];
-    let skipped: Vec<String> = counts.iter().map(|(reason, n)| format!("{}× {}", n, app.i18n.t(&format!("select.skipReason.{reason}")))).collect();
-    if !skipped.is_empty() {
-        parts.push(t!(app, "select.autoSelectSkipped", list = skipped.join(", ")));
-    }
-    if selection["fallback"].as_bool().unwrap_or(false) {
-        parts.push(t!(app, "select.platformFallback", platform = platform));
-    }
-    app.ui.set_text("auto-select-detail", parts.join(" — "));
+    let language = str_of(selection, "language");
+    let fallback = selection["fallback"].as_bool().unwrap_or(false);
+    app.ui.set_text_with(&app.i18n, "auto-select-detail", move |i18n| {
+        let mut parts = vec![format!("{} · {}", platform, steam_language_label(i18n, &language))];
+        let skipped: Vec<String> = counts.iter().map(|(reason, n)| format!("{}× {}", n, i18n.t(&format!("select.skipReason.{reason}")))).collect();
+        if !skipped.is_empty() {
+            parts.push(tr!(i18n, "select.autoSelectSkipped", list = skipped.join(", ")));
+        }
+        if fallback {
+            parts.push(tr!(i18n, "select.platformFallback", platform = platform));
+        }
+        parts.join(" — ")
+    });
     app.ui.hide("btn-auto-start-cancel");
     app.ui.show("auto-select-note");
 }
@@ -594,8 +610,7 @@ fn auto_start_tick(app: &mut App, token: u64, seconds: u32) {
         }
         return;
     }
-    let label = t!(app, "select.autoStartIn", seconds = seconds);
-    app.ui.set_text("btn-auto-start-cancel", label);
+    app.ui.set_text_with(&app.i18n, "btn-auto-start-cancel", move |i18n| tr!(i18n, "select.autoStartIn", seconds = seconds));
     let tasks = app.tasks.clone();
     app.tasks.spawn(async move {
         tasks.sleep(1000).await;
@@ -692,21 +707,21 @@ fn render_depot_tags(app: &mut App, info: &Value) {
     let mut tags: Vec<(String, String)> = Vec::new();
     let os = str_of(info, "oslist").to_lowercase();
     if os.contains("windows") {
-        tags.push(("windows".into(), t!(app, "depotTags.windows")));
+        tags.push(("windows".into(), "depotTags.windows".into()));
     }
     if os.contains("linux") {
-        tags.push(("linux".into(), t!(app, "depotTags.linux")));
+        tags.push(("linux".into(), "depotTags.linux".into()));
     }
     if os.contains("mac") {
-        tags.push(("mac".into(), t!(app, "depotTags.macos")));
+        tags.push(("mac".into(), "depotTags.macos".into()));
     }
     match info["osarch"].as_str() {
-        Some("64") => tags.push(("arch".into(), t!(app, "depotTags.arch64"))),
-        Some("32") => tags.push(("arch".into(), t!(app, "depotTags.arch32"))),
+        Some("64") => tags.push(("arch".into(), "depotTags.arch64".into())),
+        Some("32") => tags.push(("arch".into(), "depotTags.arch32".into())),
         _ => {}
     }
     if let Some(language) = opt_str(info, "language") {
-        tags.push(("lang".into(), steam_language_name(app, &language.to_lowercase())));
+        tags.push(("lang".into(), format!("steamLanguages.{}", language.to_lowercase())));
     }
     app.state.depot_tags.insert(id, tags);
 }
@@ -741,14 +756,16 @@ pub fn update_download_button(app: &mut App) {
         .as_ref()
         .map(|data| data.depots.iter().filter(|d| app.state.selected_depots.contains(&d.depot_id)).filter_map(|d| d.size_bytes).sum())
         .unwrap_or(0);
-    let label = if count == 0 {
-        t!(app, "select.downloadSelected")
-    } else if total > 0 {
-        t!(app, "select.downloadCountSize", count = count, size = format_bytes(total as f64).unwrap_or_default())
-    } else {
-        t!(app, "select.downloadCount", count = count)
-    };
-    app.ui.set_html("btn-download", format!(r#"{} <svg class="btn__icon" data-icon="download" data-butt></svg>"#, escape_html(&label)));
+    app.ui.set_html_with(&app.i18n, "btn-download", move |i18n| {
+        let label = if count == 0 {
+            tr!(i18n, "select.downloadSelected")
+        } else if total > 0 {
+            tr!(i18n, "select.downloadCountSize", count = count, size = format_bytes(total as f64).unwrap_or_default())
+        } else {
+            tr!(i18n, "select.downloadCount", count = count)
+        };
+        format!(r#"{} <svg class="btn__icon" data-icon="download" data-butt></svg>"#, escape_html(&label))
+    });
 }
 
 pub fn collect_depot_configs(app: &App, selected: &[Depot], repair: Option<&Value>) -> Vec<Value> {
@@ -929,9 +946,8 @@ pub fn run_download(app: &mut App, config: Value, depots: Vec<Value>, from_queue
                 app.state.download_dir = opt_str(&result, "downloadDir");
             }
             Err(error) => {
-                let text = app.i18n.localize_error(&error);
-                let line = t!(app, "progress.errorLine", message = text);
-                progress::append_terminal_line(app, line, "error");
+                let shown = error.clone();
+                progress::append_terminal_text(app, "error", move |i18n| tr!(i18n, "progress.errorLine", message = i18n.localize_error(&shown)));
                 let props = telemetry::merged([
                     json!({ "success": false }),
                     telemetry::job_context(app),
@@ -946,7 +962,7 @@ pub fn run_download(app: &mut App, config: Value, depots: Vec<Value>, from_queue
                     telemetry::classify_start_failure(&error),
                 ]);
                 app.emit_event("download_completed", props);
-                progress::show_completion(app, false, text);
+                progress::show_completion(app, false, move |i18n| i18n.localize_error(&error));
                 queue::queue_after_download(app, "failed");
             }
         });
@@ -964,7 +980,7 @@ pub fn handle_depot_manifest_file(app: &mut App, depot_id: String) {
             let name = file_name(&path);
             app.state.depot_manifests.insert(depot_id.clone(), (name.clone(), path));
             app.emit_event("manifest_tool", json!({ "action": "upload", "ok": true }));
-            app.state.depot_status.insert(depot_id, format!(r#"<span class="manifest-uploaded">{} {}</span>"#, icon(ICON_CHECK), escape_html(&name)));
+            app.state.depot_status.insert(depot_id, fixed(format!(r#"<span class="manifest-uploaded">{} {}</span>"#, icon(ICON_CHECK), escape_html(&name))));
         });
     });
 }
@@ -975,31 +991,35 @@ pub fn fetch_latest_manifest_for_depot(app: &mut App, depot_id: String) {
     let token = app.state.timer_serial;
     app.state.depot_status_timer.insert(depot_id.clone(), token);
     app.state.depot_fetching.insert(depot_id.clone());
-    app.state.depot_status.insert(depot_id.clone(), format!(r#"<span class="manifest-uploading">{}</span>"#, app.i18n.t("depots.fetchingLatest")));
+    app.state.depot_status.insert(depot_id.clone(), localized(|i18n| format!(r#"<span class="manifest-uploading">{}</span>"#, i18n.t("depots.fetchingLatest"))));
     app.tasks.call("fetch_latest_manifest_id", json!({ "appId": app_id, "depotId": depot_id.clone() }), move |app, result: Result<Value, String>| {
         match result {
             Ok(result) => {
                 let manifest_id = str_of(&result, "manifestId");
                 let source = str_of(&result, "source");
                 let steam = source == "steam";
-                let label = t!(app, if steam { "depots.fetchSourceSteam" } else { "depots.fetchSourceFallback" });
+                let label_key = if steam { "depots.fetchSourceSteam" } else { "depots.fetchSourceFallback" };
                 app.state.depot_custom.insert(depot_id.clone(), manifest_id.clone());
                 app.emit_event("manifest_tool", json!({ "action": "fetch_latest", "ok": true, "source": if steam { "steam" } else { "fallback" } }));
                 app.state.depot_status.insert(
                     depot_id.clone(),
-                    format!(
-                        r#"<span class="manifest-uploaded">{} {}</span> <span class="manifest-source manifest-source--{}">{}</span>"#,
-                        icon(ICON_CHECK),
-                        escape_html(&manifest_id),
-                        escape_html(&source),
-                        escape_html(&label)
-                    ),
+                    localized(move |i18n| {
+                        format!(
+                            r#"<span class="manifest-uploaded">{} {}</span> <span class="manifest-source manifest-source--{}">{}</span>"#,
+                            icon(ICON_CHECK),
+                            escape_html(&manifest_id),
+                            escape_html(&source),
+                            escape_html(i18n.t(label_key))
+                        )
+                    }),
                 );
             }
             Err(error) => {
                 app.emit_event("manifest_tool", json!({ "action": "fetch_latest", "ok": false, "key": telemetry::error_key_or_unmatched(&error) }));
-                let message = t!(app, "depots.fetchLatestError", message = app.i18n.localize_error(&error));
-                app.state.depot_status.insert(depot_id.clone(), format!(r#"<span class="status-error">{}</span>"#, escape_html(&message)));
+                app.state.depot_status.insert(
+                    depot_id.clone(),
+                    localized(move |i18n| format!(r#"<span class="status-error">{}</span>"#, escape_html(&tr!(i18n, "depots.fetchLatestError", message = i18n.localize_error(&error))))),
+                );
             }
         }
         app.state.depot_fetching.remove(&depot_id);
@@ -1013,7 +1033,7 @@ pub fn fetch_latest_manifest_for_depot(app: &mut App, depot_id: String) {
                 match app.state.depot_manifests.get(&depot_id) {
                     Some((name, _)) => {
                         let html = format!(r#"<span class="manifest-uploaded">{} {}</span>"#, icon(ICON_CHECK), escape_html(name));
-                        app.state.depot_status.insert(depot_id.clone(), html);
+                        app.state.depot_status.insert(depot_id.clone(), fixed(html));
                     }
                     None => {
                         app.state.depot_status.remove(&depot_id);
@@ -1065,7 +1085,7 @@ fn fill_depot_list(app: &mut App, dom: &mut Dom<'_>) {
             .and_then(|info| depot_role_badge(app, info))
             .map(|(role, text, title)| format!(r#" <span class="depot-tag depot-tag--{}" title="{}">{}</span>"#, escape_html(&role), escape_html(&title), escape_html(&text)))
             .unwrap_or_default();
-        let tags: String = app.state.depot_tags.get(&id).map(|tags| tags.iter().map(|(class, label)| format!(r#"<span class="depot-tag depot-tag--{}">{}</span>"#, class, escape_html(label))).collect()).unwrap_or_default();
+        let tags: String = app.state.depot_tags.get(&id).map(|tags| tags.iter().map(|(class, key)| format!(r#"<span class="depot-tag depot-tag--{}">{}</span>"#, class, escape_html(&tag_label(app, key)))).collect()).unwrap_or_default();
         let skipped = skip_reason.map(|reason| format!(r#"<span class="depot-tag depot-tag--skipped">{}</span>"#, escape_html(app.i18n.t(&format!("select.skipReason.{reason}"))))).unwrap_or_default();
         let header = format!(
             r#"<div class="depot-item__header"><span class="depot-item__depot-id">Depot {safe_id}<span class="depot-item__name">{name}</span>{size}{badge}</span><span class="depot-item__tags">{tags}</span>{skipped}</div>"#
@@ -1076,8 +1096,8 @@ fn fill_depot_list(app: &mut App, dom: &mut Dom<'_>) {
             String::new()
         };
         let manifest_line = format!(r#"<div class="depot-item__manifest-id">Manifest: {}{nokey}</div>"#, escape_html(&depot.manifest_id));
-        let status = app.state.depot_status.get(&id).cloned().unwrap_or_default();
-        let note = app.state.depot_empty_note.get(&id).cloned().unwrap_or_default();
+        let status = app.state.depot_status.get(&id).map(|status| status(&app.i18n)).unwrap_or_default();
+        let note = app.state.depot_empty_note.get(&id).map(|note| note(&app.i18n)).unwrap_or_default();
         let mut custom = app.state.depot_custom.get(&id).cloned().unwrap_or_default();
         let before = custom.clone();
         let note_hidden = note.is_empty() || !custom.trim().is_empty();
@@ -1153,7 +1173,7 @@ pub fn click(app: &mut App, id: &str) -> bool {
         "steam-keys:file" => load_keys_from_file(app),
         "steam-keys:no" => {
             app.state.steam_keys_asked = app.state.parsed_data.as_ref().map(|d| d.main_app_id.clone());
-            set_steam_keys_offer(app, String::new(), "");
+            hide_steam_keys_offer(app);
         }
         _ => return false,
     }

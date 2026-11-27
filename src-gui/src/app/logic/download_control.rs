@@ -4,17 +4,18 @@ use super::util::{escape_html, format_bytes, str_of};
 use super::{emulator, progress, select, shortcuts, ui};
 use crate::app::state::ParsedData;
 use crate::app::App;
-use crate::t;
+use crate::i18n::Text;
+use crate::tr;
 
 const SHUTDOWN_DELAY_SECONDS: u32 = 60;
 
 pub fn show_cancel_modal(app: &mut App) {
     app.tasks.call("get_settings", Value::Null, |app, settings: Result<Value, String>| {
         let keep = settings.map(|s| s["cancel_keep_files"].as_bool().unwrap_or(false)).unwrap_or(false);
-        let body = t!(app, if keep { "modals.cancel.bodyKeep" } else { "modals.cancel.body" });
-        app.ui.set_html("cancel-modal-body", body);
-        let yes = t!(app, if keep { "modals.cancel.yesKeep" } else { "modals.cancel.yes" });
-        app.ui.set_text("btn-cancel-yes", yes);
+        let body = if keep { "modals.cancel.bodyKeep" } else { "modals.cancel.body" };
+        app.ui.set_html_with(&app.i18n, "cancel-modal-body", move |i18n| tr!(i18n, body));
+        let yes = if keep { "modals.cancel.yesKeep" } else { "modals.cancel.yes" };
+        app.ui.set_text_with(&app.i18n, "btn-cancel-yes", move |i18n| tr!(i18n, yes));
         app.ui.show("cancel-modal");
     });
 }
@@ -35,10 +36,10 @@ pub fn toggle_pause_download(app: &mut App) {
         app.emit_event("download_paused", json!({ "paused": will_pause, "engine": engine }));
         let percent = app.state.taskbar.percent.map(f64::from);
         progress::set_taskbar_progress(app, percent);
-        let label = t!(app, if will_pause { "progress.resume" } else { "progress.pause" });
-        app.ui.set_text("btn-pause", label);
-        let line = t!(app, if will_pause { "progress.pausedLine" } else { "progress.resumedLine" });
-        progress::append_terminal_line(app, line, "info");
+        let label = if will_pause { "progress.resume" } else { "progress.pause" };
+        app.ui.set_text_with(&app.i18n, "btn-pause", move |i18n| tr!(i18n, label));
+        let line = if will_pause { "progress.pausedLine" } else { "progress.resumedLine" };
+        progress::append_terminal_text(app, "info", move |i18n| tr!(i18n, line));
     });
 }
 
@@ -46,21 +47,16 @@ pub fn cancel_download(app: &mut App) {
     hide_cancel_modal(app);
     let Some(job) = app.state.job_id.clone() else { return };
     app.ui.set_disabled("btn-cancel", true);
-    let cancelling = escape_html(app.i18n.t("progress.cancelling"));
-    app.ui.set_html("btn-cancel", cancelling);
-    let line = t!(app, "progress.cancellingLine");
-    progress::append_terminal_line(app, line, "info");
+    app.ui.set_html_with(&app.i18n, "btn-cancel", |i18n| escape_html(i18n.t("progress.cancelling")));
+    progress::append_terminal_text(app, "info", |i18n| tr!(i18n, "progress.cancellingLine"));
     app.tasks.call("cancel_download", json!({ "jobId": job }), |app, result: Result<Value, String>| {
         let Err(error) = result else { return };
         let lower = error.to_lowercase();
         if lower.contains("not found") || lower.contains("not running") {
-            let line = t!(app, "progress.noLongerRunning");
-            progress::append_terminal_line(app, line, "info");
-            let ended = t!(app, "progress.ended");
-            progress::show_completion(app, false, ended);
+            progress::append_terminal_text(app, "info", |i18n| tr!(i18n, "progress.noLongerRunning"));
+            progress::show_completion(app, false, |i18n| tr!(i18n, "progress.ended"));
         } else {
-            let line = t!(app, "progress.cancelFailed", message = app.i18n.localize_error(&error));
-            progress::append_terminal_line(app, line, "error");
+            progress::append_terminal_text(app, "error", move |i18n| tr!(i18n, "progress.cancelFailed", message = i18n.localize_error(&error)));
             app.ui.show("btn-next-step");
             app.ui.hide("btn-cancel");
         }
@@ -85,8 +81,8 @@ pub fn show_disk_space(app: &mut App, free_gb: f64, drive: &str) {
         (&["disk-space-info"], "progress.diskFree")
     };
     app.ui.set_classes("disk-space-info", classes);
-    let text = t!(app, key, gb = gb, drive = drive);
-    app.ui.set_text("disk-space-text", text);
+    let drive = drive.to_string();
+    app.ui.set_text_with(&app.i18n, "disk-space-text", move |i18n| tr!(i18n, key, gb = gb, drive = drive));
 }
 
 pub fn show_notification(app: &mut App, title: String, body: String) {
@@ -138,8 +134,8 @@ pub fn maybe_schedule_shutdown(app: &mut App) {
 }
 
 fn render_shutdown_countdown(app: &mut App) {
-    let text = t!(app, "modals.shutdown.body", seconds = app.state.shutdown_remaining);
-    app.ui.set_text("shutdown-modal-body", text);
+    let seconds = app.state.shutdown_remaining;
+    app.ui.set_text_with(&app.i18n, "shutdown-modal-body", move |i18n| tr!(i18n, "modals.shutdown.body", seconds = seconds));
 }
 
 pub fn abort_scheduled_shutdown(app: &mut App) {
@@ -153,8 +149,7 @@ pub fn abort_scheduled_shutdown(app: &mut App) {
 pub fn shutdown_now(app: &mut App) {
     app.state.shutdown_timer = None;
     app.ui.set_disabled("btn-shutdown-now", true);
-    let running = t!(app, "modals.shutdown.running");
-    app.ui.set_text("shutdown-modal-body", running);
+    app.ui.set_text_with(&app.i18n, "shutdown-modal-body", |i18n| tr!(i18n, "modals.shutdown.running"));
     progress::commit_pending_history(app);
     let followup = pending_followup(app);
     let download_dir = app.state.download_dir.clone();
@@ -171,8 +166,7 @@ pub fn shutdown_now(app: &mut App) {
             }
             tasks.post(move |app| {
                 app.emit_event("shutdown_after", json!({ "action": "failed" }));
-                let text = t!(app, "modals.shutdown.failed", message = app.i18n.localize_error(&error));
-                app.ui.set_text("shutdown-modal-body", text);
+                app.ui.set_text_with(&app.i18n, "shutdown-modal-body", move |i18n| tr!(i18n, "modals.shutdown.failed", message = i18n.localize_error(&error)));
                 app.ui.set_disabled("btn-shutdown-now", false);
                 app.ui.set_checked("shutdown-after-toggle", false);
             });
@@ -181,19 +175,19 @@ pub fn shutdown_now(app: &mut App) {
 }
 
 pub struct Confirm {
-    pub title: String,
-    pub body: String,
-    pub confirm: String,
-    pub cancel: Option<String>,
+    pub title: Text,
+    pub body: Text,
+    pub confirm: Text,
+    pub cancel: Option<Text>,
     pub danger: bool,
 }
 
 pub fn ask_confirm(app: &mut App, confirm: Confirm, answer: impl FnOnce(&mut App, bool) + 'static) {
-    app.ui.set_text("confirm-modal-title", confirm.title);
-    app.ui.set_text("confirm-modal-body", confirm.body);
-    app.ui.set_text("btn-confirm-yes", confirm.confirm);
-    let cancel = confirm.cancel.unwrap_or_else(|| t!(app, "common.cancel"));
-    app.ui.set_text("btn-confirm-no", cancel);
+    app.ui.set_text_from(&app.i18n, "confirm-modal-title", confirm.title);
+    app.ui.set_text_from(&app.i18n, "confirm-modal-body", confirm.body);
+    app.ui.set_text_from(&app.i18n, "btn-confirm-yes", confirm.confirm);
+    let cancel = confirm.cancel.unwrap_or_else(|| Text::new(&app.i18n, |i18n| tr!(i18n, "common.cancel")));
+    app.ui.set_text_from(&app.i18n, "btn-confirm-no", cancel);
     app.ui.set_class("btn-confirm-yes", "btn--danger", confirm.danger);
     app.ui.set_class("btn-confirm-yes", "btn--primary", !confirm.danger);
     ui::ask(app, "confirm-modal", answer);
@@ -211,10 +205,11 @@ pub fn confirm_free_space(app: &mut App, needed: u64, updating: bool, then: impl
             return then(app, true);
         }
         let size = |value: &Value| format_bytes(value.as_f64().unwrap_or(0.0)).unwrap_or_else(|| "0 MB".to_string());
+        let (needed, free, path) = (size(&result["needed"]), size(&result["free"]), str_of(&result, "path"));
         let confirm = Confirm {
-            title: t!(app, "modals.space.title"),
-            body: t!(app, "modals.space.body", needed = size(&result["needed"]), free = size(&result["free"]), path = str_of(&result, "path")),
-            confirm: t!(app, "modals.space.start"),
+            title: Text::new(&app.i18n, |i18n| tr!(i18n, "modals.space.title")),
+            body: Text::new(&app.i18n, move |i18n| tr!(i18n, "modals.space.body", needed = needed, free = free, path = path)),
+            confirm: Text::new(&app.i18n, |i18n| tr!(i18n, "modals.space.start")),
             cancel: None,
             danger: false,
         };
@@ -263,8 +258,7 @@ pub fn show_pending_followup_if_any(app: &mut App) {
             return;
         }
         let name = super::util::opt_str(&followup, "game_name").unwrap_or_else(|| format!("App {}", str_of(&followup, "app_id")));
-        let body = t!(app, "modals.followup.body", name = name);
-        app.ui.set_text("followup-modal-body", body);
+        app.ui.set_text_with(&app.i18n, "followup-modal-body", move |i18n| tr!(i18n, "modals.followup.body", name = name));
         app.emit_event("followup", json!({ "action": "offered" }));
         app.state.followup = Some(followup);
         app.ui.show("followup-modal");

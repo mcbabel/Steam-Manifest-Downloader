@@ -3,20 +3,19 @@ use serde_json::{json, Value};
 use super::{settings, ui};
 use crate::app::App;
 use crate::dom::Dom;
-use crate::t;
 
 fn sources_of(settings: &Value) -> Vec<String> {
     settings["depot_sources"].as_array().map(|list| list.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default()
 }
 
-pub fn validate_source_url(app: &App, raw: &str) -> Option<String> {
+pub fn validate_source_url(raw: &str) -> Option<&'static str> {
     let url = raw.trim();
     if url.is_empty() {
-        return Some(app.i18n.t("errors.sourceEmpty").to_string());
+        return Some("errors.sourceEmpty");
     }
     let lower = url.to_lowercase();
     if !(lower.starts_with("http://") || lower.starts_with("https://")) {
-        return Some(app.i18n.t("errors.sourceProtocol").to_string());
+        return Some("errors.sourceProtocol");
     }
     None
 }
@@ -33,14 +32,14 @@ pub fn refresh_sources_ui(app: &mut App) {
     });
 }
 
-fn show_error(app: &mut App, error_el: &'static str, message: String) {
-    app.ui.set_text(error_el, message);
+fn show_error(app: &mut App, error_el: &'static str, key: &'static str) {
+    app.ui.set_text_with(&app.i18n, error_el, move |i18n| i18n.t(key).to_string());
     app.ui.show(error_el);
 }
 
 pub fn add_depot_source(app: &mut App, raw_url: String, error_el: &'static str, input: &'static str) {
     app.ui.hide(error_el);
-    if let Some(error) = validate_source_url(app, &raw_url) {
+    if let Some(error) = validate_source_url(&raw_url) {
         return show_error(app, error_el, error);
     }
     let url = raw_url.trim().to_string();
@@ -50,8 +49,7 @@ pub fn add_depot_source(app: &mut App, raw_url: String, error_el: &'static str, 
         let mut sources = sources_of(&settings);
         if sources.contains(&url) {
             tasks.post(move |app| {
-                let message = t!(app, "search.sourceExists");
-                show_error(app, error_el, message);
+                show_error(app, error_el, "search.sourceExists");
             });
             return;
         }
@@ -71,7 +69,7 @@ pub fn add_pending_source(app: &mut App, raw_url: &str, error_el: &'static str) 
     app.ui.hide(error_el);
     let url = raw_url.trim().to_string();
     let sources = app.state.pending_sources.clone().unwrap_or_default();
-    let message = validate_source_url(app, raw_url).or_else(|| sources.contains(&url).then(|| t!(app, "search.sourceExists")));
+    let message = validate_source_url(raw_url).or_else(|| sources.contains(&url).then_some("search.sourceExists"));
     if let Some(message) = message {
         show_error(app, error_el, message);
         return false;

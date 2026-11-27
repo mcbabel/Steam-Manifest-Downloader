@@ -244,7 +244,6 @@ class Gen:
         self.settings_rows = []
         self.settings_inputs = []
         self.content_ids = content_ids()
-        self.i18n_ids = []
         self.select_ids = set()
 
     def spec(self, node, tag=None):
@@ -429,18 +428,14 @@ class Gen:
         named = content_key(node)
         if named:
             if key:
-                self.i18n_ids.append(named)
                 out.append('%sself.label(%s, %s, dom);' % (pad, rust_str(named), rust_str(key)))
             elif html:
-                self.i18n_ids.append(named)
                 out.append('%sself.label_html(%s, %s, dom);' % (pad, rust_str(named), rust_str(html)))
             else:
                 if texts:
                     self.initial.append('    ui.set_text(%s, %s);' % (rust_str(named), rust_str(' '.join(texts))))
                 out.append('%sself.fill(%s, dom);' % (pad, rust_str(named)))
             return
-        if node.id and (key or html):
-            self.i18n_ids.append(node.id)
         if key:
             if node.id:
                 out.append('%sself.label(%s, %s, dom);' % (pad, rust_str(node.id), rust_str(key)))
@@ -732,9 +727,6 @@ def main():
     mod += ['];', '', 'pub const SETTINGS_INPUTS: &[(&str, &str)] = &[']
     for ident, kind in gen.settings_inputs:
         mod.append('    (%s, %s),' % (rust_str(ident), rust_str(kind)))
-    mod += ['];', '', 'pub const I18N_IDS: &[&str] = &[']
-    for ident in gen.i18n_ids:
-        mod.append('    %s,' % rust_str(ident))
     mod += ['];', '', 'pub fn declare(ui: &mut UiState) {']
     mod += gen.initial
     mod += ['}', '']

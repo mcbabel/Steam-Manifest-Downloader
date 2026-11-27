@@ -102,9 +102,20 @@ pub fn modal_keys(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-pub fn render_next_steps(app: &mut App, container: &'static str, title: String, text: String, error: bool, actions: Vec<(String, Action)>) {
+pub fn render_next_steps(app: &mut App, container: &'static str, title: crate::i18n::Text, text: crate::i18n::Text, error: bool, actions: Vec<(crate::i18n::Text, Action)>) {
     app.ui.set_classes(container, if error { &["next-steps", "next-steps--error"] } else { &["next-steps"] });
     app.state.next_steps.insert(container, NextSteps { title, text, error, actions });
+}
+
+pub fn relocalize_next_steps(app: &mut App) {
+    let App { state, i18n, .. } = app;
+    for steps in state.next_steps.values_mut() {
+        steps.title.relocalize(i18n);
+        steps.text.relocalize(i18n);
+        for (label, _) in steps.actions.iter_mut() {
+            label.relocalize(i18n);
+        }
+    }
 }
 
 pub fn hide_next_steps(app: &mut App, container: &'static str) {
@@ -119,17 +130,17 @@ pub fn action(f: impl Fn(&mut App) + 'static) -> Action {
 pub fn fill_next_steps(app: &mut App, container: &str, dom: &mut Dom<'_>) -> bool {
     let Some(steps) = app.state.next_steps.get(container) else { return false };
     let mut clicked: Option<Action> = None;
-    if !steps.title.is_empty() {
-        dom.el("div.next-steps__title", |dom| dom.text(&steps.title));
+    if !steps.title.as_str().is_empty() {
+        dom.el("div.next-steps__title", |dom| dom.text(steps.title.as_str()));
     }
-    if !steps.text.is_empty() {
-        dom.el("div.next-steps__text", |dom| dom.text(&steps.text));
+    if !steps.text.as_str().is_empty() {
+        dom.el("div.next-steps__text", |dom| dom.text(steps.text.as_str()));
     }
     if !steps.actions.is_empty() {
         dom.el("div.next-steps__actions", |dom| {
             for (index, (label, action)) in steps.actions.iter().enumerate() {
                 let element = el("button.btn.btn--small").class(if index == 0 { "btn--primary" } else { "btn--outline" });
-                if dom.button(element, |dom| dom.text(label)).clicked() {
+                if dom.button(element, |dom| dom.text(label.as_str())).clicked() {
                     clicked = Some(action.clone());
                 }
             }

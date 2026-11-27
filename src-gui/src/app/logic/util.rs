@@ -3,6 +3,16 @@ use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
 pub use crate::dom::markup::escape as escape_html;
 
 #[macro_export]
+macro_rules! tr {
+    ($i18n:expr, $key:expr) => {
+        $i18n.t($key).to_string()
+    };
+    ($i18n:expr, $key:expr, $($name:ident = $value:expr),+ $(,)?) => {
+        $i18n.tp($key, &[$((stringify!($name), &$value as &dyn std::fmt::Display)),+])
+    };
+}
+
+#[macro_export]
 macro_rules! t {
     ($app:expr, $key:expr) => {
         $app.i18n.t($key).to_string()

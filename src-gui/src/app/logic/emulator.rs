@@ -12,7 +12,8 @@ use crate::app::App;
 use crate::dom::{el, Dom};
 use crate::platform::FileFilter;
 use crate::style::selector::{CHECKED, HAS_CHECKED};
-use crate::t;
+use crate::i18n::{no_text, shared, I18n, Localized, SharedText};
+use crate::{t, tr};
 
 pub const SECTIONS: [&str; 9] = ["files", "gamedata", "controller", "emulator", "saves", "profile", "network", "mods", "extras"];
 const DOWNLOAD_CONFIRM: &str = "EMU_DOWNLOAD_CONFIRM_REQUIRED:";
@@ -91,8 +92,8 @@ pub fn check_emulator_support_then(app: &mut App, then: impl FnOnce(&mut App) + 
 
 pub fn update_next_button_text(app: &mut App) {
     let has_next = app.state.shortcut_supported || app.state.steam_library_supported || app.state.emulator_available;
-    let label = t!(app, if has_next { "common.next" } else { "emulator.goToHome" });
-    app.ui.set_text("btn-next-step", label);
+    let key = if has_next { "common.next" } else { "emulator.goToHome" };
+    app.ui.set_text_with(&app.i18n, "btn-next-step", move |i18n| tr!(i18n, key));
 }
 
 pub fn go_to_emulator_step(app: &mut App, prefill: bool) {
@@ -107,8 +108,7 @@ pub fn go_to_emulator_step(app: &mut App, prefill: bool) {
         set_emu_edit_mode(app, false);
     }
     app.state.emu.apply_complete = false;
-    let apply = t!(app, "emulator.apply");
-    app.ui.set_text("btn-emu-apply", apply);
+    app.ui.set_text_with(&app.i18n, "btn-emu-apply", |i18n| tr!(i18n, "emulator.apply"));
     apply_emu_start_over_visibility(app);
     steps::go_to_step(app, 5);
     let enter = move |app: &mut App| {
@@ -159,24 +159,24 @@ fn scan_for_dlc_merge(app: &mut App) {
         if plan["toMerge"].as_array().is_none_or(|list| list.is_empty()) {
             return;
         }
-        let hint = render_merge_plan_hint(app, &plan);
+        let shown = plan.clone();
         app.state.emu.dlc_merge_plan = Some(plan);
         app.ui.show("emu-dlc-merge-section");
-        app.ui.set_html("emu-dlc-merge-hint", hint);
+        app.ui.set_html_with(&app.i18n, "emu-dlc-merge-hint", move |i18n| render_merge_plan_hint(i18n, &shown));
         app.ui.set_disabled("btn-emu-merge-dlcs", false);
     });
 }
 
-fn role_label(app: &App, role: &str) -> String {
+fn role_label(i18n: &I18n, role: &str) -> String {
     let key = format!("depots.role_{role}");
-    if app.i18n.has(&key) {
-        app.i18n.t(&key).to_string()
+    if i18n.has(&key) {
+        i18n.t(&key).to_string()
     } else {
         role.to_string()
     }
 }
 
-fn render_merge_plan_hint(app: &App, plan: &Value) -> String {
+fn render_merge_plan_hint(i18n: &I18n, plan: &Value) -> String {
     let main_id = str_of(plan, "mainDepotId");
     let main = match opt_str(plan, "mainLabel") {
         Some(label) => format!("{label} ({main_id})"),
@@ -186,38 +186,35 @@ fn render_merge_plan_hint(app: &App, plan: &Value) -> String {
         let label = opt_str(d, "label").map(|l| format!("— {}", escape_html(&l))).unwrap_or_default();
         let role = str_of(d, "role");
         let (class, text) = if skipped {
-            ("skipped".to_string(), format!("{} ({})", escape_html(&role_label(app, &role)), escape_html(app.i18n.t("emulator.dlcMergeSkippedTag"))))
+            ("skipped".to_string(), format!("{} ({})", escape_html(&role_label(i18n, &role)), escape_html(i18n.t("emulator.dlcMergeSkippedTag"))))
         } else {
-            (escape_html(&role), escape_html(&role_label(app, &role)))
+            (escape_html(&role), escape_html(&role_label(i18n, &role)))
         };
         format!(r#"<li><strong>{}</strong> {label} <span class="depot-role-pill depot-role-pill--{class}">{text}</span></li>"#, escape_html(&str_of(d, "depotId")))
     };
     let to_merge: String = plan["toMerge"].as_array().into_iter().flatten().map(|d| row(d, false)).collect();
     let skipped: String = plan["skipped"].as_array().into_iter().flatten().map(|d| row(d, true)).collect();
     let count = plan["toMerge"].as_array().map(Vec::len).unwrap_or(0);
-    let intro = t!(app, "emulator.dlcMergeHintDetail", count = count, main = escape_html(&main));
+    let intro = tr!(i18n, "emulator.dlcMergeHintDetail", count = count, main = escape_html(&main));
     let skipped_block =
-        if skipped.is_empty() { String::new() } else { format!(r#"<p class="dd-path__hint">{}</p><ul class="emu-dlc-merge-list">{skipped}</ul>"#, app.i18n.t("emulator.dlcMergeSkippedNote")) };
+        if skipped.is_empty() { String::new() } else { format!(r#"<p class="dd-path__hint">{}</p><ul class="emu-dlc-merge-list">{skipped}</ul>"#, i18n.t("emulator.dlcMergeSkippedNote")) };
     format!(r#"{intro}<ul class="emu-dlc-merge-list">{to_merge}</ul>{skipped_block}"#)
 }
 
 fn perform_dlc_merge(app: &mut App) {
     let Some(plan) = app.state.emu.dlc_merge_plan.clone() else { return };
-    let busy = t!(app, "emulator.dlcMergeBusy");
     app.ui.set_disabled("btn-emu-merge-dlcs", true);
-    app.ui.set_text("btn-emu-merge-dlcs", busy.clone());
+    app.ui.set_text_with(&app.i18n, "btn-emu-merge-dlcs", |i18n| tr!(i18n, "emulator.dlcMergeBusy"));
     app.ui.show("emu-dlc-merge-status");
-    app.ui.set_text("emu-dlc-merge-status", busy);
+    app.ui.set_text_with(&app.i18n, "emu-dlc-merge-status", |i18n| tr!(i18n, "emulator.dlcMergeBusy"));
     let count = plan["dlcDepotDirs"].as_array().map(Vec::len).unwrap_or(0);
     let args = json!({ "mainDepotDir": plan["mainDepotDir"], "dlcDepotDirs": plan["dlcDepotDirs"] });
     app.tasks.call("emu_merge_dlc_depots", args, move |app, result: Result<Value, String>| match result {
         Ok(_) => {
             app.emit_event("dlc_merged", json!({ "ok": true, "depots": telemetry::count_bucket(count) }));
             app.state.emu.dlc_merge_plan = None;
-            let done = t!(app, "emulator.dlcMergeDone", count = count);
-            app.ui.set_text("emu-dlc-merge-status", done);
-            let short = t!(app, "emulator.dlcMergeDoneShort");
-            app.ui.set_text("btn-emu-merge-dlcs", short);
+            app.ui.set_text_with(&app.i18n, "emu-dlc-merge-status", move |i18n| tr!(i18n, "emulator.dlcMergeDone", count = count));
+            app.ui.set_text_with(&app.i18n, "btn-emu-merge-dlcs", |i18n| tr!(i18n, "emulator.dlcMergeDoneShort"));
             let tasks = app.tasks.clone();
             app.tasks.spawn(async move {
                 tasks.sleep(4000).await;
@@ -225,11 +222,9 @@ fn perform_dlc_merge(app: &mut App) {
             });
         }
         Err(error) => {
-            let text = t!(app, "emulator.dlcMergeError", message = app.i18n.localize_error(&error));
-            app.ui.set_text("emu-dlc-merge-status", text);
+            app.ui.set_text_with(&app.i18n, "emu-dlc-merge-status", move |i18n| tr!(i18n, "emulator.dlcMergeError", message = i18n.localize_error(&error)));
             app.ui.set_disabled("btn-emu-merge-dlcs", false);
-            let label = t!(app, "emulator.dlcMergeButton");
-            app.ui.set_text("btn-emu-merge-dlcs", label);
+            app.ui.set_text_with(&app.i18n, "btn-emu-merge-dlcs", |i18n| tr!(i18n, "emulator.dlcMergeButton"));
         }
     });
 }
@@ -241,8 +236,8 @@ fn apply_bypass_availability(app: &mut App) {
         app.ui.set_checked("emu-bypass-toggle", false);
     }
     app.ui.set_disabled("emu-bypass-toggle", !windows);
-    let hint = t!(app, if windows { "emulator.bypassHint" } else { "emulator.bypassLinuxNote" });
-    app.ui.set_html("emu-bypass-hint", hint);
+    let hint = if windows { "emulator.bypassHint" } else { "emulator.bypassLinuxNote" };
+    app.ui.set_html_with(&app.i18n, "emu-bypass-hint", move |i18n| tr!(i18n, hint));
 }
 
 pub fn scan_for_drm(app: &mut App) {
@@ -269,18 +264,17 @@ fn render_drm_section(app: &mut App) {
     app.state.emu.drm_success.clear();
     app.ui.hide("emu-drm-status-wrap");
     app.ui.set_disabled("btn-emu-drm-remove", false);
-    let label = t!(app, "emulator.drmRemove");
-    app.ui.set_text("btn-emu-drm-remove", label);
+    app.ui.set_text_with(&app.i18n, "btn-emu-drm-remove", |i18n| tr!(i18n, "emulator.drmRemove"));
 }
 
 fn set_drm_done(app: &mut App, done: bool) {
     app.ui.set_class("emu-drm-section", "emu-drm-section--done", done);
-    let (title, description) = (t!(app, if done { "emulator.drmDoneTitle" } else { "emulator.drmTitle" }), t!(app, if done { "emulator.drmDoneDescription" } else { "emulator.drmDescription" }));
-    app.ui.set_text("emu-drm-title", title);
-    app.ui.set_text("emu-drm-description", description);
+    let (title, description) = if done { ("emulator.drmDoneTitle", "emulator.drmDoneDescription") } else { ("emulator.drmTitle", "emulator.drmDescription") };
+    app.ui.set_text_with(&app.i18n, "emu-drm-title", move |i18n| tr!(i18n, title));
+    app.ui.set_text_with(&app.i18n, "emu-drm-description", move |i18n| tr!(i18n, description));
 }
 
-fn set_drm_status(app: &mut App, kind: &str, text: String) {
+fn set_drm_status(app: &mut App, kind: &str, text: impl Fn(&I18n) -> String + 'static) {
     let classes: &[&'static str] = match kind {
         "busy" => &["emu-drm-status", "emu-drm-status--busy"],
         "success" => &["emu-drm-status", "emu-drm-status--success"],
@@ -288,7 +282,7 @@ fn set_drm_status(app: &mut App, kind: &str, text: String) {
         _ => &["emu-drm-status"],
     };
     app.ui.set_classes("emu-drm-status", classes);
-    app.ui.set_text("emu-drm-status", text);
+    app.ui.set_text_with(&app.i18n, "emu-drm-status", text);
     app.ui.show("emu-drm-status-wrap");
 }
 
@@ -297,8 +291,7 @@ fn copy_drm_log(app: &mut App) {
     app.ctx.copy_text(text);
     app.ui.add_class("btn-emu-drm-copy", "emu-drm-copy-btn--copied");
     app.ui.set_html("btn-emu-drm-copy", r#"<svg data-icon="check" data-stroke="2.5" width="14" height="14"></svg>"#);
-    let copied = t!(app, "emulator.drmCopyLogCopied");
-    app.ui.set_attr("btn-emu-drm-copy", "title", copied);
+    app.ui.set_attr_with(&app.i18n, "btn-emu-drm-copy", "title", |i18n| tr!(i18n, "emulator.drmCopyLogCopied"));
     app.state.emu.copy_timer += 1;
     let token = app.state.emu.copy_timer;
     let tasks = app.tasks.clone();
@@ -315,11 +308,11 @@ fn copy_drm_log(app: &mut App) {
     });
 }
 
-fn mono_hint(app: &App, error: &str) -> String {
+fn mono_hint(i18n: &I18n, error: &str) -> String {
     let lower = error.to_lowercase();
     let missing = ["command not found", "no such file", "cannot run", "exec format"].iter().any(|needle| lower.contains(needle));
     if missing && lower.contains("mono") {
-        format!("\n\n{}", app.i18n.t("emulator.drmMonoHint"))
+        format!("\n\n{}", i18n.t("emulator.drmMonoHint"))
     } else {
         String::new()
     }
@@ -331,8 +324,7 @@ fn remove_drm(app: &mut App) {
     }
     let paths = paths_of(&app.state.emu.drm_targets);
     app.ui.set_disabled("btn-emu-drm-remove", true);
-    let removing = t!(app, "emulator.drmRemoving");
-    set_drm_status(app, "busy", removing);
+    set_drm_status(app, "busy", |i18n| tr!(i18n, "emulator.drmRemoving"));
     app.tasks.call("steamless_unpack", json!({ "targets": paths }), |app, results: Result<Vec<Value>, String>| {
         app.ui.set_disabled("btn-emu-drm-remove", false);
         match results {
@@ -342,22 +334,23 @@ fn remove_drm(app: &mut App) {
                 let outcome = if failed == 0 { "complete" } else if success > 0 { "partial" } else { "failed" };
                 app.emit_event("steamless_used", json!({ "outcome": outcome, "targets": telemetry::count_bucket(results.len()) }));
                 if failed == 0 {
-                    let text = t!(app, "emulator.drmRemoveSuccess", count = success);
-                    set_drm_status(app, "success", text);
+                    set_drm_status(app, "success", move |i18n| tr!(i18n, "emulator.drmRemoveSuccess", count = success));
                     app.state.emu.drm_success = (0..results.len()).collect();
                     app.state.emu.drm_targets.clear();
                     set_drm_done(app, true);
                 } else {
                     let error = results.iter().find(|r| !truthy(&r["success"])).and_then(|r| opt_str(r, "error")).unwrap_or_else(|| "unknown error".to_string());
-                    let summary = t!(app, "emulator.drmRemovePartial", success = success, failed = failed);
-                    let text = telemetry::with_emu_hint(app, &format!("{summary}\n\n{error}{}", mono_hint(app, &error)), &[&error]);
-                    set_drm_status(app, "error", text);
+                    set_drm_status(app, "error", move |i18n| {
+                        let summary = tr!(i18n, "emulator.drmRemovePartial", success = success, failed = failed);
+                        telemetry::with_emu_hint(i18n, &format!("{summary}\n\n{error}{}", mono_hint(i18n, &error)), &[&error])
+                    });
                 }
             }
             Err(error) => {
-                let base = t!(app, "emulator.drmRemoveError", message = app.i18n.localize_error(&error));
-                let text = telemetry::with_emu_hint(app, &format!("{base}{}", mono_hint(app, &error)), &[&error]);
-                set_drm_status(app, "error", text);
+                set_drm_status(app, "error", move |i18n| {
+                    let base = tr!(i18n, "emulator.drmRemoveError", message = i18n.localize_error(&error));
+                    telemetry::with_emu_hint(i18n, &format!("{base}{}", mono_hint(i18n, &error)), &[&error])
+                });
             }
         }
     });
@@ -405,8 +398,7 @@ fn apply_emu_settings_hint(app: &mut App) {
     } else {
         "emulator.settingsHint"
     };
-    let text = t!(app, key);
-    app.ui.set_text("emu-settings-hint", text);
+    app.ui.set_text_with(&app.i18n, "emu-settings-hint", move |i18n| tr!(i18n, key));
 }
 
 fn update_emu_patched_notice(app: &mut App) {
@@ -415,8 +407,7 @@ fn update_emu_patched_notice(app: &mut App) {
     if app.state.emu_edit_mode || patched == 0 {
         return hide_emu_already_patched_notice(app);
     }
-    let text = if patched == total { t!(app, "emulator.patchedNoticeAll") } else { t!(app, "emulator.patchedNoticeSome", patched = patched, total = total) };
-    app.ui.set_text("emu-already-patched", text);
+    app.ui.set_text_with(&app.i18n, "emu-already-patched", move |i18n| if patched == total { tr!(i18n, "emulator.patchedNoticeAll") } else { tr!(i18n, "emulator.patchedNoticeSome", patched = patched, total = total) });
     app.ui.show("emu-already-patched");
 }
 
@@ -457,8 +448,8 @@ pub fn update_emu_action_buttons(app: &mut App) {
     app.ui.set_disabled("btn-emu-apply", busy || selected.is_empty());
     if !app.state.emu.apply_complete {
         let all_patched = !selected.is_empty() && selected.iter().all(|t| app.state.emu.patched_paths.contains(&str_of(t, "path")));
-        let label = t!(app, if all_patched { "emulator.reapply" } else { "emulator.apply" });
-        app.ui.set_text("btn-emu-apply", label);
+        let label = if all_patched { "emulator.reapply" } else { "emulator.apply" };
+        app.ui.set_text_with(&app.i18n, "btn-emu-apply", move |i18n| tr!(i18n, label));
     }
     app.ui.set_hidden("btn-emu-save-settings", patched == 0);
     app.ui.set_disabled("btn-emu-save-settings", busy || app.state.emu.settings_prefill_path.is_none());
@@ -479,9 +470,15 @@ pub fn select_emu_tab(app: &mut App, section: &str) {
 }
 
 pub fn set_emu_badge(app: &mut App, section: &str, text: &str, tone: &str) {
+    let text = text.to_string();
+    set_emu_badge_with(app, section, move |_| text.clone(), tone);
+}
+
+fn set_emu_badge_with(app: &mut App, section: &str, text: impl Fn(&I18n) -> String + 'static, tone: &str) {
     let key = format!("emu-badge-{section}");
-    app.ui.set_text(&key, text);
-    app.ui.set_hidden(&key, text.is_empty());
+    app.ui.set_text_with(&app.i18n, &key, text);
+    let empty = app.ui.text(&key).is_none_or(str::is_empty);
+    app.ui.set_hidden(&key, empty);
     app.ui.set_class(&key, "emu-nav__badge--on", tone == "on");
     app.ui.set_class(&key, "emu-nav__badge--warn", tone == "warn");
 }
@@ -498,46 +495,54 @@ pub fn update_emu_overview(app: &mut App) {
     let controller_on = emu_controller_on(app);
     let variant = selected_emu_variant(app);
     let custom = fields::custom_count(app);
-    let (on, off) = (t!(app, "emulator.summary.on"), t!(app, "emulator.summary.off"));
+    let on_off = |on: bool| move |i18n: &I18n| tr!(i18n, if on { "emulator.summary.on" } else { "emulator.summary.off" });
 
     let files = if drm_shown { "!".to_string() } else if total > 0 { format!("{selected}/{total}") } else { String::new() };
     set_emu_badge(app, "files", &files, if drm_shown { "warn" } else { "" });
-    set_emu_badge(app, "gamedata", if game_data_on { &on } else { &off }, if game_data_on { "on" } else { "" });
-    set_emu_badge(app, "controller", if controller_on { &on } else { &off }, if controller_on { "on" } else { "" });
+    set_emu_badge_with(app, "gamedata", on_off(game_data_on), if game_data_on { "on" } else { "" });
+    set_emu_badge_with(app, "controller", on_off(controller_on), if controller_on { "on" } else { "" });
     set_emu_badge(app, "emulator", &if custom > 0 { custom.to_string() } else { String::new() }, "");
-    let extras_text = if merge_shown { "!" } else if bypass_on { on.as_str() } else { "" };
-    set_emu_badge(app, "extras", extras_text, if merge_shown { "warn" } else if bypass_on { "on" } else { "" });
-
-    let mut chips = String::new();
-    let mut chip = |text: String, tone: &str| {
-        let class = if tone.is_empty() { String::new() } else { format!(" emu-summary__chip--{tone}") };
-        chips.push_str(&format!(r#"<span class="emu-summary__chip{class}">{text}</span>"#));
-    };
-    if let Some(name) = &app.state.game_name {
-        chip(format!("<strong>{}</strong>", escape_html(name)), "");
-    }
-    if total > 0 {
-        chip(escape_html(&t!(app, "emulator.summary.files", selected = selected, total = total)), "");
-    }
-    chip(escape_html(app.i18n.t(if variant == "experimental" { "emulator.variantExperimental" } else { "emulator.variantRegular" })), "");
-    chip(escape_html(app.i18n.t("emulator.tabs.gameData")), if game_data_on { "on" } else { "off" });
-    chip(escape_html(app.i18n.t("emulator.summary.controller")), if controller_on { "on" } else { "off" });
-    if bypass_on {
-        chip(escape_html(app.i18n.t("emulator.bypassLabel")), "on");
-    }
-    if custom > 0 {
-        chip(escape_html(&t!(app, "emulator.summary.custom", count = custom)), "");
-    }
-    if drm_shown {
-        chip(escape_html(app.i18n.t("emulator.drmTitle")), "warn");
-    }
-    if drm_done {
-        chip(escape_html(app.i18n.t("emulator.drmDoneTitle")), "on");
-    }
     if merge_shown {
-        chip(escape_html(app.i18n.t("emulator.dlcMergeLabel")), "warn");
+        set_emu_badge(app, "extras", "!", "warn");
+    } else if bypass_on {
+        set_emu_badge_with(app, "extras", on_off(true), "on");
+    } else {
+        set_emu_badge(app, "extras", "", "");
     }
-    app.ui.set_html("emu-summary", chips);
+
+    let game_name = app.state.game_name.clone();
+    app.ui.set_html_with(&app.i18n, "emu-summary", move |i18n| {
+        let mut chips = String::new();
+        let mut chip = |text: String, tone: &str| {
+            let class = if tone.is_empty() { String::new() } else { format!(" emu-summary__chip--{tone}") };
+            chips.push_str(&format!(r#"<span class="emu-summary__chip{class}">{text}</span>"#));
+        };
+        if let Some(name) = &game_name {
+            chip(format!("<strong>{}</strong>", escape_html(name)), "");
+        }
+        if total > 0 {
+            chip(escape_html(&tr!(i18n, "emulator.summary.files", selected = selected, total = total)), "");
+        }
+        chip(escape_html(i18n.t(if variant == "experimental" { "emulator.variantExperimental" } else { "emulator.variantRegular" })), "");
+        chip(escape_html(i18n.t("emulator.tabs.gameData")), if game_data_on { "on" } else { "off" });
+        chip(escape_html(i18n.t("emulator.summary.controller")), if controller_on { "on" } else { "off" });
+        if bypass_on {
+            chip(escape_html(i18n.t("emulator.bypassLabel")), "on");
+        }
+        if custom > 0 {
+            chip(escape_html(&tr!(i18n, "emulator.summary.custom", count = custom)), "");
+        }
+        if drm_shown {
+            chip(escape_html(i18n.t("emulator.drmTitle")), "warn");
+        }
+        if drm_done {
+            chip(escape_html(i18n.t("emulator.drmDoneTitle")), "on");
+        }
+        if merge_shown {
+            chip(escape_html(i18n.t("emulator.dlcMergeLabel")), "warn");
+        }
+        chips
+    });
 }
 
 fn report_emu_section(app: &mut App, section: &str) {
@@ -585,8 +590,7 @@ fn hydrate_then(app: &mut App, then: impl FnOnce(&mut App) + Send + 'static) {
                 }
                 Err(error) => {
                     app.state.emu.settings_prefill_path = None;
-                    let text = t!(app, "emulator.settingsReadError", message = app.i18n.localize_error(&error));
-                    set_emu_apply_status(app, "error", text, None);
+                    set_emu_apply_status(app, "error", move |i18n| tr!(i18n, "emulator.settingsReadError", message = i18n.localize_error(&error)), None);
                 }
             }
             app.state.emu.bypass_initial_state = installed;
@@ -629,23 +633,26 @@ pub fn relativize_emu_path(app: &App, path: &str) -> String {
 fn load_emu_release_info(app: &mut App) {
     app.ui.remove_class("emu-release-status", "emu-release-status--ready");
     app.ui.add_class("emu-release-status", "emu-release-status--busy");
-    let loading = t!(app, "emulator.releaseLoading");
-    app.ui.set_text("emu-release-status", loading);
+    app.ui.set_text_with(&app.i18n, "emu-release-status", |i18n| tr!(i18n, "emulator.releaseLoading"));
     app.tasks.call("emu_release_info", Value::Null, |app, info: Result<Value, String>| {
         app.ui.remove_class("emu-release-status", "emu-release-status--busy");
         match info {
             Ok(info) => {
                 app.ui.add_class("emu-release-status", "emu-release-status--ready");
                 let (tag, local) = (str_of(&info, "tag"), str_of(&info, "local_tag"));
-                let text = if !local.is_empty() && local != tag { t!(app, "emulator.releaseNewer", tag = tag, local = local) } else { t!(app, "emulator.releaseReady", tag = tag) };
-                app.ui.set_text("emu-release-status", text);
+                app.ui.set_text_with(&app.i18n, "emu-release-status", move |i18n| {
+                    if !local.is_empty() && local != tag {
+                        tr!(i18n, "emulator.releaseNewer", tag = tag, local = local)
+                    } else {
+                        tr!(i18n, "emulator.releaseReady", tag = tag)
+                    }
+                });
                 app.state.emu.release_info = Some(info);
                 refresh_emu_patch_version(app);
             }
             Err(error) => {
                 app.ui.remove_class("emu-release-status", "emu-release-status--ready");
-                let text = app.i18n.localize_error(&error);
-                app.ui.set_text("emu-release-status", text);
+                app.ui.set_text_with(&app.i18n, "emu-release-status", move |i18n| i18n.localize_error(&error));
             }
         }
     });
@@ -672,12 +679,12 @@ fn set_variant(app: &mut App, variant: &str) {
     }
 }
 
-async fn sync_emu_bypass(tasks: &Tasks, targets: Vec<Value>) -> String {
+async fn sync_emu_bypass(tasks: &Tasks, targets: Vec<Value>) -> SharedText {
     let Some(Some((want, initial))) = tasks.ask(|app| (!app.ui.disabled("emu-bypass-toggle")).then(|| (app.ui.checked("emu-bypass-toggle"), app.state.emu.bypass_initial_state))).await else {
-        return String::new();
+        return no_text();
     };
     if want == initial {
-        return String::new();
+        return no_text();
     }
     let (ok, message, event) = if want {
         let windows: Vec<Value> = targets.iter().filter(|t| t["platform"] == "windows").cloned().collect();
@@ -709,18 +716,21 @@ async fn sync_emu_bypass(tasks: &Tasks, targets: Vec<Value>) -> String {
             if ok {
                 app.state.emu.bypass_initial_state = want;
             }
-            if let Some(error) = message.strip_prefix('!') {
-                return t!(app, "emulator.bypassError", message = app.i18n.localize_error(error));
-            }
-            let mut parts = message.splitn(3, '|');
-            match (parts.next().and_then(|v| v.parse::<usize>().ok()), parts.next().and_then(|v| v.parse::<usize>().ok())) {
-                (Some(success), Some(0)) => t!(app, "emulator.bypassSuccess", count = success),
-                (Some(success), Some(failed)) => format!("{}{}", t!(app, "emulator.bypassPartial", success = success, failed = failed), parts.next().unwrap_or("")),
-                _ => String::new(),
-            }
         })
-        .await
-        .unwrap_or_default()
+        .await;
+    shared(move |i18n| bypass_note(i18n, &message))
+}
+
+fn bypass_note(i18n: &I18n, message: &str) -> String {
+    if let Some(error) = message.strip_prefix('!') {
+        return tr!(i18n, "emulator.bypassError", message = i18n.localize_error(error));
+    }
+    let mut parts = message.splitn(3, '|');
+    match (parts.next().and_then(|v| v.parse::<usize>().ok()), parts.next().and_then(|v| v.parse::<usize>().ok())) {
+        (Some(success), Some(0)) => tr!(i18n, "emulator.bypassSuccess", count = success),
+        (Some(success), Some(failed)) => format!("{}{}", tr!(i18n, "emulator.bypassPartial", success = success, failed = failed), parts.next().unwrap_or("")),
+        _ => String::new(),
+    }
 }
 
 pub fn sync_emu_game_data_key(app: &mut App) {
@@ -748,15 +758,16 @@ async fn save_setting(tasks: &Tasks, key: &'static str, value: String) -> Result
     Ok(())
 }
 
-fn set_emu_game_data_status(app: &mut App, kind: &str, text: String) {
-    app.ui.set_hidden("emu-gamedata-status", text.is_empty());
+fn set_emu_game_data_status(app: &mut App, kind: &str, text: impl Fn(&I18n) -> String + 'static) {
+    app.ui.set_text_with(&app.i18n, "emu-gamedata-status", text);
+    let empty = app.ui.text("emu-gamedata-status").is_none_or(str::is_empty);
+    app.ui.set_hidden("emu-gamedata-status", empty);
     app.ui.set_class("emu-gamedata-status", "dd-path__hint--error", kind == "error");
-    app.ui.set_text("emu-gamedata-status", text);
 }
 
-fn game_data_summary(app: &App, r: &Value) -> String {
+fn game_data_summary(i18n: &I18n, r: &Value) -> String {
     let count = |key: &str| r[key].as_u64().unwrap_or(0);
-    let label = |key: &str, n: u64| app.i18n.tp(&format!("emulator.gameData.{key}"), &[("count", &n)]);
+    let label = |key: &str, n: u64| i18n.tp(&format!("emulator.gameData.{key}"), &[("count", &n)]);
     let mut parts = Vec::new();
     for (field, key) in [("languages", "languages"), ("depots", "depots"), ("branches", "branches")] {
         if count(field) > 0 {
@@ -766,9 +777,9 @@ fn game_data_summary(app: &App, r: &Value) -> String {
     if count("achievements") > 0 {
         let (n, languages, icons) = (count("achievements"), count("achievement_languages"), count("icons"));
         parts.push(if languages > 1 {
-            app.i18n.tp("emulator.gameData.achievementLanguages", &[("count", &n), ("languages", &languages), ("icons", &icons)])
+            i18n.tp("emulator.gameData.achievementLanguages", &[("count", &n), ("languages", &languages), ("icons", &icons)])
         } else {
-            app.i18n.tp("emulator.gameData.achievements", &[("count", &n), ("icons", &icons)])
+            i18n.tp("emulator.gameData.achievements", &[("count", &n), ("icons", &icons)])
         });
     }
     for (field, key) in [("stats", "stats"), ("leaderboards", "leaderboards"), ("items", "items"), ("cloud_dirs", "cloud"), ("watcher_schemas", "watcher"), ("media_files", "mediaFiles")] {
@@ -776,22 +787,21 @@ fn game_data_summary(app: &App, r: &Value) -> String {
             parts.push(label(key, count(field)));
         }
     }
-    let mut lines = vec![if parts.is_empty() { app.i18n.t("emulator.gameData.nothing").to_string() } else { app.i18n.tp("emulator.gameData.written", &[("list", &parts.join(", "))]) }];
+    let mut lines = vec![if parts.is_empty() { i18n.t("emulator.gameData.nothing").to_string() } else { i18n.tp("emulator.gameData.written", &[("list", &parts.join(", "))]) }];
     for note in r["notes"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-        lines.push(app.i18n.t(&format!("emulator.{note}")).to_string());
+        lines.push(i18n.t(&format!("emulator.{note}")).to_string());
     }
     lines.join("\n")
 }
 
-async fn write_emu_game_data(tasks: &Tasks, targets: Vec<Value>, app_id: String, language: Option<String>) -> String {
+async fn write_emu_game_data(tasks: &Tasks, targets: Vec<Value>, app_id: String, language: Option<String>) -> SharedText {
     let paths = paths_of(&targets);
     if paths.is_empty() || app_id.is_empty() {
-        return String::new();
+        return no_text();
     }
     tasks
         .ask(|app| {
-            let busy = t!(app, "emulator.gameData.busy");
-            set_emu_game_data_status(app, "busy", busy);
+            set_emu_game_data_status(app, "busy", |i18n| tr!(i18n, "emulator.gameData.busy"));
         })
         .await;
     let result = tasks.invoke::<Value>("emu_generate_game_data", json!({ "targets": paths, "appId": app_id, "language": language })).await;
@@ -820,20 +830,22 @@ async fn write_emu_game_data(tasks: &Tasks, targets: Vec<Value>, app_id: String,
                         "notes": if notes.is_empty() { vec!["none".to_string()] } else { notes },
                     }),
                 );
-                let text = game_data_summary(app, &r);
                 let ok = achievements > 0 || r["languages"].as_u64().unwrap_or(0) > 0;
-                set_emu_game_data_status(app, if ok { "ok" } else { "error" }, text.clone());
+                let text = shared(move |i18n| game_data_summary(i18n, &r));
+                let shown = text.clone();
+                set_emu_game_data_status(app, if ok { "ok" } else { "error" }, move |i18n| shown(i18n));
                 text
             }
             Err(error) => {
-                let text = t!(app, "emulator.gameData.failed", message = app.i18n.localize_error(&error));
                 telemetry::report_error(app, "game_data", Some(&error), None);
-                set_emu_game_data_status(app, "error", text.clone());
+                let text = shared(move |i18n| tr!(i18n, "emulator.gameData.failed", message = i18n.localize_error(&error)));
+                let shown = text.clone();
+                set_emu_game_data_status(app, "error", move |i18n| shown(i18n));
                 text
             }
         })
         .await
-        .unwrap_or_default()
+        .unwrap_or_else(no_text)
 }
 
 fn current_emu_game_media(app: &App) -> &'static str {
@@ -873,8 +885,7 @@ fn run_game_data(app: &mut App) {
     let targets = get_selected_emu_targets(app);
     let app_id = current_app_id_for_emu(app);
     if targets.is_empty() || app_id.is_empty() {
-        let text = t!(app, "emulator.applyNoSelection");
-        return set_emu_game_data_status(app, "error", text);
+        return set_emu_game_data_status(app, "error", |i18n| tr!(i18n, "emulator.applyNoSelection"));
     }
     let key = app.ui.value("emu-webapi-key").trim().to_string();
     let language = fields::gather(app).and_then(|g| opt_str(&g, "language"));
@@ -914,17 +925,12 @@ fn render_emu_controller_state(app: &mut App) {
         Some(_) => "statusNone",
         None => "statusUnknown",
     };
-    let status = t!(app, &format!("emulator.controller.{key}"));
-    app.ui.set_text("emu-controller-status", status);
-    let warning = t!(app, "emulator.controller.regularWarning");
-    let text = if emu_controller_needs_experimental(app) {
-        if selected_emu_variant(app) == "experimental" { t!(app, "emulator.controller.experimentalNote") } else { warning.clone() }
-    } else {
-        String::new()
-    };
-    app.ui.set_hidden("emu-controller-build", text.is_empty());
-    app.ui.set_class("emu-controller-build", "dd-path__hint--error", text == warning);
-    app.ui.set_text("emu-controller-build", text);
+    let status = format!("emulator.controller.{key}");
+    app.ui.set_text_with(&app.i18n, "emu-controller-status", move |i18n| tr!(i18n, &status));
+    let build = emu_controller_needs_experimental(app).then(|| if selected_emu_variant(app) == "experimental" { "emulator.controller.experimentalNote" } else { "emulator.controller.regularWarning" });
+    app.ui.set_hidden("emu-controller-build", build.is_none());
+    app.ui.set_class("emu-controller-build", "dd-path__hint--error", build == Some("emulator.controller.regularWarning"));
+    app.ui.set_text_with(&app.i18n, "emu-controller-build", move |i18n| build.map(|key| tr!(i18n, key)).unwrap_or_default());
     let file = app.state.emu.controller_file.clone().unwrap_or_default();
     app.ui.set_hidden("btn-emu-controller-clear", file.is_empty());
     app.ui.set_value("emu-controller-file", file);
@@ -960,44 +966,44 @@ pub fn load_emu_controller_info(app: &mut App) {
     });
 }
 
-fn set_emu_controller_result(app: &mut App, kind: &str, text: String) {
-    app.ui.set_hidden("emu-controller-result", text.is_empty());
+fn set_emu_controller_result(app: &mut App, kind: &str, text: impl Fn(&I18n) -> String + 'static) {
+    app.ui.set_text_with(&app.i18n, "emu-controller-result", text);
+    let empty = app.ui.text("emu-controller-result").is_none_or(str::is_empty);
+    app.ui.set_hidden("emu-controller-result", empty);
     app.ui.set_class("emu-controller-result", "dd-path__hint--error", kind == "error");
-    app.ui.set_text("emu-controller-result", text);
 }
 
-fn controller_summary(app: &App, r: &Value) -> String {
+fn controller_summary(i18n: &I18n, r: &Value) -> String {
     let (sets, glyphs) = (r["sets"].as_u64().unwrap_or(0), r["glyphs"].as_u64().unwrap_or(0));
     let line = if sets == 0 {
-        app.i18n.t("emulator.controller.nothing").to_string()
+        i18n.t("emulator.controller.nothing").to_string()
     } else if r["source"] == "file" {
-        app.i18n.tp("emulator.controller.writtenFile", &[("count", &sets)])
+        i18n.tp("emulator.controller.writtenFile", &[("count", &sets)])
     } else if glyphs > 0 {
-        app.i18n.tp("emulator.controller.written", &[("count", &sets), ("glyphs", &glyphs)])
+        i18n.tp("emulator.controller.written", &[("count", &sets), ("glyphs", &glyphs)])
     } else {
-        app.i18n.tp("emulator.controller.writtenNoGlyphs", &[("count", &sets)])
+        i18n.tp("emulator.controller.writtenNoGlyphs", &[("count", &sets)])
     };
     let mut lines = vec![line];
     for note in r["notes"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-        lines.push(app.i18n.t(&format!("emulator.{note}")).to_string());
+        lines.push(i18n.t(&format!("emulator.{note}")).to_string());
     }
     lines.join("\n")
 }
 
-async fn write_emu_controller(tasks: &Tasks, targets: Vec<Value>) -> String {
+async fn write_emu_controller(tasks: &Tasks, targets: Vec<Value>) -> SharedText {
     let paths = paths_of(&targets);
     let Some((app_id, file)) = tasks
         .ask(|app| {
-            let busy = t!(app, "emulator.controller.busy");
-            set_emu_controller_result(app, "busy", busy);
+            set_emu_controller_result(app, "busy", |i18n| tr!(i18n, "emulator.controller.busy"));
             (current_app_id_for_emu(app), app.state.emu.controller_file.clone())
         })
         .await
     else {
-        return String::new();
+        return no_text();
     };
     if paths.is_empty() || app_id.is_empty() {
-        return String::new();
+        return no_text();
     }
     let result = tasks.invoke::<Value>("emu_write_controller", json!({ "targets": paths, "appId": app_id, "layoutFile": file })).await;
     tasks
@@ -1015,18 +1021,20 @@ async fn write_emu_controller(tasks: &Tasks, targets: Vec<Value>) -> String {
                         "notes": if notes.is_empty() { vec!["none".to_string()] } else { notes },
                     }),
                 );
-                let text = controller_summary(app, &r);
-                set_emu_controller_result(app, "success", text.clone());
+                let text = shared(move |i18n| controller_summary(i18n, &r));
+                let shown = text.clone();
+                set_emu_controller_result(app, "success", move |i18n| shown(i18n));
                 text
             }
             Err(error) => {
-                let text = t!(app, "emulator.controller.failed", message = app.i18n.localize_error(&error));
-                set_emu_controller_result(app, "error", text.clone());
+                let text = shared(move |i18n| tr!(i18n, "emulator.controller.failed", message = i18n.localize_error(&error)));
+                let shown = text.clone();
+                set_emu_controller_result(app, "error", move |i18n| shown(i18n));
                 text
             }
         })
         .await
-        .unwrap_or_default()
+        .unwrap_or_else(no_text)
 }
 
 fn choose_controller_file(app: &mut App) {
@@ -1052,21 +1060,24 @@ pub fn refresh_emu_patch_version(app: &mut App) {
         if let Some(variant) = info["variant"].as_str().filter(|v| matches!(*v, "regular" | "experimental")) {
             set_variant(app, variant);
         }
-        let variant = match info["variant"].as_str() {
-            Some("experimental") => t!(app, "emulator.variantExperimental"),
-            Some("regular") => t!(app, "emulator.variantRegular"),
-            _ => String::new(),
+        let variant_key = match info["variant"].as_str() {
+            Some("experimental") => Some("emulator.variantExperimental"),
+            Some("regular") => Some("emulator.variantRegular"),
+            _ => None,
         };
         let tag = str_of(&info, "tag");
-        let text = if tag.is_empty() {
-            t!(app, "emulator.patchedWithUnknown")
-        } else {
-            t!(app, "emulator.patchedWith", tag = tag, variant = if variant.is_empty() { String::new() } else { format!(" ({variant})") })
-        };
-        app.ui.set_text("emu-patch-version-text", text);
+        let shown_tag = tag.clone();
+        app.ui.set_text_with(&app.i18n, "emu-patch-version-text", move |i18n| {
+            if shown_tag.is_empty() {
+                tr!(i18n, "emulator.patchedWithUnknown")
+            } else {
+                let variant = variant_key.map(|key| format!(" ({})", i18n.t(key))).unwrap_or_default();
+                tr!(i18n, "emulator.patchedWith", tag = shown_tag, variant = variant)
+            }
+        });
         let latest = app.state.emu.release_info.as_ref().map(|i| str_of(i, "tag")).unwrap_or_default();
-        let label = t!(app, "emulator.updateGbe", tag = latest);
-        app.ui.set_text("btn-emu-update-gbe", label);
+        let shown_latest = latest.clone();
+        app.ui.set_text_with(&app.i18n, "btn-emu-update-gbe", move |i18n| tr!(i18n, "emulator.updateGbe", tag = shown_latest));
         app.ui.set_hidden("btn-emu-update-gbe", latest.is_empty() || latest == tag);
         app.ui.show("emu-patch-version");
         app.state.emu.patch_info = Some(info);
@@ -1152,17 +1163,14 @@ pub fn apply_emu_replacement(app: &mut App) {
     let cold_exe = extras::emu_cold_client_exe(app);
     let selected: Vec<Value> = get_selected_emu_targets(app).into_iter().filter(|t| cold_exe.is_none() || t["platform"] != "windows" || truthy(&t["loader"])).collect();
     if selected.is_empty() && cold_exe.is_none() {
-        let text = t!(app, "emulator.applyNoSelection");
-        return set_emu_apply_status(app, "error", text, None);
+        return set_emu_apply_status(app, "error", |i18n| tr!(i18n, "emulator.applyNoSelection"), None);
     }
     let app_id = current_app_id_for_emu(app);
     if app_id.is_empty() {
-        let text = t!(app, "emulator.applyError", message = "missing app id");
-        return set_emu_apply_status(app, "error", text, None);
+        return set_emu_apply_status(app, "error", |i18n| tr!(i18n, "emulator.applyError", message = "missing app id"), None);
     }
     set_emu_busy(app, true);
-    let applying = t!(app, "emulator.applying");
-    set_emu_apply_status(app, "busy", applying, None);
+    set_emu_apply_status(app, "busy", |i18n| tr!(i18n, "emulator.applying"), None);
     let variant = selected_emu_variant(app);
     let gathered = fields::gather(app);
     let args = json!({
@@ -1211,26 +1219,30 @@ pub fn apply_emu_replacement(app: &mut App) {
                         let _ = save_setting(&tasks, "steam_web_api_key", key).await;
                     }
                     let language = gathered.as_ref().and_then(|g| opt_str(g, "language"));
-                    let game_note = if game_data { format!("\n\n{}", write_emu_game_data(&tasks, done.clone(), app_id.clone(), language).await) } else { String::new() };
-                    let controller_note = if controller { format!("\n\n{}", write_emu_controller(&tasks, done.clone()).await) } else { String::new() };
+                    let game_note = if game_data { Some(write_emu_game_data(&tasks, done.clone(), app_id.clone(), language).await) } else { None };
+                    let controller_note = if controller { Some(write_emu_controller(&tasks, done.clone()).await) } else { None };
                     let dlc = results.iter().find_map(|r| r["dlcCount"].as_u64());
                     let standalone = tasks
                         .ask(move |app| {
-                            let dlc_note = match dlc {
-                                Some(0) => format!("\n{}", app.i18n.t("emulator.dlcNone")),
-                                Some(count) => format!("\n{}", t!(app, "emulator.dlcActivated", count = count)),
-                                None => String::new(),
+                            let text = move |i18n: &I18n| {
+                                let dlc_note = match dlc {
+                                    Some(0) => format!("\n{}", i18n.t("emulator.dlcNone")),
+                                    Some(count) => format!("\n{}", tr!(i18n, "emulator.dlcActivated", count = count)),
+                                    None => String::new(),
+                                };
+                                let bypass = bypass(i18n);
+                                let extra = if bypass.is_empty() { String::new() } else { format!("\n\n{bypass}") };
+                                let game_note = game_note.as_ref().map(|note| format!("\n\n{}", note(i18n))).unwrap_or_default();
+                                let controller_note = controller_note.as_ref().map(|note| format!("\n\n{}", note(i18n))).unwrap_or_default();
+                                format!("{}{dlc_note}{extra}{game_note}{controller_note}", tr!(i18n, "emulator.applySuccess", count = success, total = total))
                             };
-                            let extra = if bypass.is_empty() { String::new() } else { format!("\n\n{bypass}") };
-                            let text = format!("{}{dlc_note}{extra}{game_note}{controller_note}", t!(app, "emulator.applySuccess", count = success, total = total));
                             set_emu_apply_status(app, "success", text, None);
                             fields::save_last(app, gathered.as_ref());
                             if app.state.emu_edit_mode {
                                 refresh_emu_patch_version(app);
                             } else if !app.state.emu_standalone {
                                 app.state.emu.apply_complete = true;
-                                let home = t!(app, "emulator.goBackHome");
-                                app.ui.set_text("btn-emu-apply", home);
+                                app.ui.set_text_with(&app.i18n, "btn-emu-apply", |i18n| tr!(i18n, "emulator.goBackHome"));
                             }
                             app.state.emu_standalone && !app.state.emu_edit_mode
                         })
@@ -1243,15 +1255,20 @@ pub fn apply_emu_replacement(app: &mut App) {
                 } else {
                     let standalone = tasks
                         .ask(move |app| {
-                            let failures: Vec<&Value> = results.iter().filter(|r| !truthy(&r["success"])).collect();
-                            let details = failures
-                                .iter()
-                                .map(|r| format!("{}\n    {}", emu_file_label(&str_of(r, "path")), opt_str(r, "error").unwrap_or_else(|| app.i18n.t("emulator.applyReasonUnknown").to_string())))
-                                .collect::<Vec<_>>()
-                                .join("\n");
+                            let failures: Vec<Value> = results.iter().filter(|r| !truthy(&r["success"])).cloned().collect();
+                            let listed = failures.clone();
+                            let details: Localized = std::rc::Rc::new(move |i18n: &I18n| {
+                                listed
+                                    .iter()
+                                    .map(|r| format!("{}\n    {}", emu_file_label(&str_of(r, "path")), opt_str(r, "error").unwrap_or_else(|| i18n.t("emulator.applyReasonUnknown").to_string())))
+                                    .collect::<Vec<_>>()
+                                    .join("\n")
+                            });
                             let errors: Vec<String> = failures.iter().map(|r| str_of(r, "error")).collect();
-                            let sources: Vec<&str> = errors.iter().map(String::as_str).collect();
-                            let summary = telemetry::with_emu_hint(app, &t!(app, "emulator.applyPartial", success = success, failed = failed), &sources);
+                            let summary = move |i18n: &I18n| {
+                                let sources: Vec<&str> = errors.iter().map(String::as_str).collect();
+                                telemetry::with_emu_hint(i18n, &tr!(i18n, "emulator.applyPartial", success = success, failed = failed), &sources)
+                            };
                             set_emu_apply_status(app, "error", summary, Some(details));
                             app.state.emu_standalone
                         })
@@ -1275,8 +1292,7 @@ pub fn apply_emu_replacement(app: &mut App) {
                         if error.contains("AV_BLOCKED") {
                             set_emu_apply_antivirus_blocked(app);
                         } else {
-                            let text = telemetry::with_emu_hint(app, &t!(app, "emulator.applyError", message = app.i18n.localize_error(&error)), &[&error]);
-                            set_emu_apply_status(app, "error", text, None);
+                            set_emu_apply_status(app, "error", move |i18n| telemetry::with_emu_hint(i18n, &tr!(i18n, "emulator.applyError", message = i18n.localize_error(&error)), &[&error]), None);
                         }
                     })
                     .await;
@@ -1291,13 +1307,14 @@ pub fn apply_emu_replacement(app: &mut App) {
 
 fn set_emu_apply_antivirus_blocked(app: &mut App) {
     app.ui.set_classes("emu-apply-status", &["completion-message", "completion-message--error"]);
-    let html = format!(
-        r#"<div class="av-blocked"><div class="av-blocked__title">{}</div><p class="av-blocked__hint">{}</p><button id="btn-av-retry" class="btn btn--primary av-blocked__retry" data-click="btn-av-retry">{}</button></div>"#,
-        escape_html(app.i18n.t("emulator.avBlockedTitle")),
-        escape_html(app.i18n.t("emulator.avBlockedHint")),
-        escape_html(app.i18n.t("emulator.avBlockedRetry")),
-    );
-    app.ui.set_html("emu-apply-status", html);
+    app.ui.set_html_with(&app.i18n, "emu-apply-status", |i18n| {
+        format!(
+            r#"<div class="av-blocked"><div class="av-blocked__title">{}</div><p class="av-blocked__hint">{}</p><button id="btn-av-retry" class="btn btn--primary av-blocked__retry" data-click="btn-av-retry">{}</button></div>"#,
+            escape_html(i18n.t("emulator.avBlockedTitle")),
+            escape_html(i18n.t("emulator.avBlockedHint")),
+            escape_html(i18n.t("emulator.avBlockedRetry")),
+        )
+    });
 }
 
 fn emu_settings_dir_of(path: &str) -> &str {
@@ -1332,8 +1349,7 @@ fn save_emu_settings(app: &mut App) {
         }
         tasks
             .ask(|app| {
-                let saving = t!(app, "emulator.savingSettings");
-                set_emu_apply_status(app, "busy", saving, None);
+                set_emu_apply_status(app, "busy", |i18n| tr!(i18n, "emulator.savingSettings"), None);
             })
             .await;
         let mut seen = HashSet::new();
@@ -1363,8 +1379,7 @@ fn save_emu_settings(app: &mut App) {
                 );
                 if failed > 0 {
                     set_emu_busy(app, false);
-                    let text = t!(app, "emulator.savePartial", success = success, failed = failed);
-                    set_emu_apply_status(app, "error", text, None);
+                    set_emu_apply_status(app, "error", move |i18n| tr!(i18n, "emulator.savePartial", success = success, failed = failed), None);
                 }
                 (failed == 0).then(|| emu_controller_on(app) && !current_app_id_for_emu(app).is_empty())
             })
@@ -1372,14 +1387,16 @@ fn save_emu_settings(app: &mut App) {
             .flatten();
         let Some(controller) = proceed else { return };
         let bypass = sync_emu_bypass(&tasks, targets.clone()).await;
-        let controller_note = if controller { write_emu_controller(&tasks, targets).await } else { String::new() };
+        let controller_note = if controller { write_emu_controller(&tasks, targets).await } else { no_text() };
         tasks.post(move |app| {
             set_emu_busy(app, false);
             if !app.state.emu_standalone {
                 return progress::reset_app(app);
             }
-            let extra: String = [bypass, controller_note].iter().filter(|m| !m.is_empty()).map(|m| format!("\n\n{m}")).collect();
-            let text = format!("{}{extra}", t!(app, "emulator.saveSuccess", count = success));
+            let text = move |i18n: &I18n| {
+                let extra: String = [bypass(i18n), controller_note(i18n)].iter().filter(|m| !m.is_empty()).map(|m| format!("\n\n{m}")).collect();
+                format!("{}{extra}", tr!(i18n, "emulator.saveSuccess", count = success))
+            };
             set_emu_apply_status(app, "success", text, None);
         });
     });
@@ -1404,15 +1421,19 @@ pub fn show_emu_download_confirm(app: &mut App, info: &Value) {
         })
         .collect();
     let tag = str_of(info, "tag");
-    let mut scope = t!(app, "modals.emuDownload.scope", tag = tag, items = items.join(", "));
-    if app.ui.checked("emu-method-coldclient") {
-        scope.push(' ');
-        scope.push_str(app.i18n.t("modals.emuDownload.coldNote"));
-    }
-    app.ui.set_text("emu-download-scope", scope);
+    let cold = app.ui.checked("emu-method-coldclient");
+    let shown_tag = tag.clone();
+    app.ui.set_text_with(&app.i18n, "emu-download-scope", move |i18n| {
+        let mut scope = tr!(i18n, "modals.emuDownload.scope", tag = shown_tag, items = items.join(", "));
+        if cold {
+            scope.push(' ');
+            scope.push_str(i18n.t("modals.emuDownload.coldNote"));
+        }
+        scope
+    });
     let local = app.state.emu.release_info.as_ref().map(|i| str_of(i, "local_tag")).unwrap_or_default();
-    let no = if !local.is_empty() && local != tag { t!(app, "modals.emuDownload.keepLocal", tag = local) } else { t!(app, "modals.emuDownload.no") };
-    app.ui.set_text("btn-emu-download-no", no);
+    let keep = !local.is_empty() && local != tag;
+    app.ui.set_text_with(&app.i18n, "btn-emu-download-no", move |i18n| if keep { tr!(i18n, "modals.emuDownload.keepLocal", tag = local) } else { tr!(i18n, "modals.emuDownload.no") });
     app.state.emu.download_tag = (!tag.is_empty()).then_some(tag);
     app.ui.show("emu-download-modal");
 }
@@ -1432,8 +1453,7 @@ fn confirm_emu_download(app: &mut App) {
     if std::mem::take(&mut app.state.emu.lobby_retry) {
         return extras::start_emu_lobby_connect(app, true);
     }
-    let text = t!(app, "emulator.emuDownloading", progress = "0%");
-    set_emu_apply_status(app, "busy", text, None);
+    set_emu_apply_status(app, "busy", |i18n| tr!(i18n, "emulator.emuDownloading", progress = "0%"), None);
     apply_emu_replacement(app);
 }
 
@@ -1444,13 +1464,13 @@ pub fn show_emu_download_progress(app: &mut App, info: &Value) {
     let label = platform_display_name(&str_of(info, "platform")).to_string();
     let (downloaded, total) = (info["downloaded"].as_f64().unwrap_or(0.0), info["total"].as_f64().unwrap_or(0.0));
     if total > 0.0 && downloaded >= total {
-        let text = t!(app, "emulator.emuExtracting", platform = if label.is_empty() { String::new() } else { format!(" ({label})") });
-        return set_emu_apply_status(app, "busy", text, None);
+        let platform = if label.is_empty() { String::new() } else { format!(" ({label})") };
+        return set_emu_apply_status(app, "busy", move |i18n| tr!(i18n, "emulator.emuExtracting", platform = platform), None);
     }
     let done = format_bytes(downloaded).unwrap_or_default();
     let progress = if total > 0.0 { format!("{}% · {done}/{}", (downloaded / total * 100.0).floor(), format_bytes(total).unwrap_or_default()) } else { done };
-    let text = t!(app, "emulator.emuDownloading", progress = if label.is_empty() { progress } else { format!("{label} {progress}") });
-    set_emu_apply_status(app, "busy", text, None);
+    let progress = if label.is_empty() { progress } else { format!("{label} {progress}") };
+    set_emu_apply_status(app, "busy", move |i18n| tr!(i18n, "emulator.emuDownloading", progress = progress), None);
 }
 
 fn decline_emu_download(app: &mut App) {
@@ -1471,18 +1491,20 @@ fn cancel_emu_download(app: &mut App) {
     let Some((targets, variant)) = app.state.emu.pending_download.take() else { return };
     let event = patch_event(app, "cancelled", &variant, &targets, 0, Value::Null);
     app.emit_event("patch_applied", event);
-    let text = t!(app, "emulator.applyCancelled");
-    set_emu_apply_status(app, "error", text, None);
+    set_emu_apply_status(app, "error", |i18n| tr!(i18n, "emulator.applyCancelled"), None);
 }
 
 fn show_emu_revert_confirm(app: &mut App) {
     let loader = app.state.emu.edit_targets.iter().any(|t| truthy(&t["loader"]));
-    let mut scope = t!(app, "modals.emuRevert.scope", count = app.state.emu.edit_targets.len());
-    if loader {
-        scope.push(' ');
-        scope.push_str(app.i18n.t("modals.emuRevert.loader"));
-    }
-    app.ui.set_text("emu-revert-scope", scope);
+    let count = app.state.emu.edit_targets.len();
+    app.ui.set_text_with(&app.i18n, "emu-revert-scope", move |i18n| {
+        let mut scope = tr!(i18n, "modals.emuRevert.scope", count = count);
+        if loader {
+            scope.push(' ');
+            scope.push_str(i18n.t("modals.emuRevert.loader"));
+        }
+        scope
+    });
     app.ui.show("emu-revert-modal");
 }
 
@@ -1502,8 +1524,7 @@ fn confirm_emu_revert(app: &mut App) {
         }
         tasks
             .ask(|app| {
-                let reverting = t!(app, "emulator.reverting");
-                set_emu_apply_status(app, "busy", reverting, None);
+                set_emu_apply_status(app, "busy", |i18n| tr!(i18n, "emulator.reverting"), None);
             })
             .await;
         let results = match tasks.invoke::<Vec<Value>>("emu_revert_replacement", json!({ "targets": paths_of(&targets), "closeSteam": true })).await {
@@ -1513,8 +1534,7 @@ fn confirm_emu_revert(app: &mut App) {
                     let event = json!({ "entry": entry, "outcome": "failed", "platforms": telemetry::emu_platform_mix(&targets), "targets": telemetry::count_bucket(targets.len()), "failures": telemetry::count_bucket(targets.len()), "fail_class": telemetry::classify_emu_command_error(&error) });
                     app.emit_event("patch_reverted", event);
                     set_emu_busy(app, false);
-                    let text = t!(app, "emulator.revertError", message = app.i18n.localize_error(&error));
-                    set_emu_apply_status(app, "error", text, None);
+                    set_emu_apply_status(app, "error", move |i18n| tr!(i18n, "emulator.revertError", message = i18n.localize_error(&error)), None);
                 });
             }
         };
@@ -1527,15 +1547,17 @@ fn confirm_emu_revert(app: &mut App) {
         let failed = results.len() - success;
         let standalone = tasks
             .ask(move |app| {
-                let details = results
-                    .iter()
-                    .filter(|r| !truthy(&r["success"]))
-                    .map(|r| {
-                        let reason = if r["failClass"] == "steam_running" { app.i18n.t("emulator.method.steamRunning").to_string() } else { opt_str(r, "error").unwrap_or_else(|| app.i18n.t("emulator.applyReasonUnknown").to_string()) };
-                        format!("{}\n    {reason}", emu_file_label(&str_of(r, "path")))
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n");
+                let failures: Vec<Value> = results.iter().filter(|r| !truthy(&r["success"])).cloned().collect();
+                let details = shared(move |i18n| {
+                    failures
+                        .iter()
+                        .map(|r| {
+                            let reason = if r["failClass"] == "steam_running" { i18n.t("emulator.method.steamRunning").to_string() } else { opt_str(r, "error").unwrap_or_else(|| i18n.t("emulator.applyReasonUnknown").to_string()) };
+                            format!("{}\n    {reason}", emu_file_label(&str_of(r, "path")))
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                });
                 if targets.iter().any(|t| truthy(&t["loader"])) {
                     let links: u64 = results.iter().map(|r| r["links"].as_u64().unwrap_or(0)).sum();
                     if links > 0 {
@@ -1552,8 +1574,8 @@ fn confirm_emu_revert(app: &mut App) {
                 if !app.state.emu_standalone {
                     set_emu_busy(app, false);
                     if failed > 0 {
-                        let text = t!(app, "emulator.revertPartial", success = success, failed = failed);
-                        set_emu_apply_status(app, "error", text, Some(details));
+                        let shown: Localized = std::rc::Rc::new(move |i18n: &I18n| details(i18n));
+                        set_emu_apply_status(app, "error", move |i18n| tr!(i18n, "emulator.revertPartial", success = success, failed = failed), Some(shown));
                     } else {
                         progress::reset_app(app);
                     }
@@ -1575,11 +1597,10 @@ fn confirm_emu_revert(app: &mut App) {
             render_emu_file_list(app);
             set_emu_busy(app, false);
             if failed > 0 {
-                let text = t!(app, "emulator.revertPartial", success = success, failed = failed);
-                set_emu_apply_status(app, "error", text, Some(details));
+                let shown: Localized = std::rc::Rc::new(move |i18n: &I18n| details(i18n));
+                set_emu_apply_status(app, "error", move |i18n| tr!(i18n, "emulator.revertPartial", success = success, failed = failed), Some(shown));
             } else {
-                let text = t!(app, "emulator.revertSuccess", count = success);
-                set_emu_apply_status(app, "success", text, None);
+                set_emu_apply_status(app, "success", move |i18n| tr!(i18n, "emulator.revertSuccess", count = success), None);
             }
         });
     });
@@ -1616,14 +1637,14 @@ pub fn set_emu_edit_mode(app: &mut App, on: bool) {
         app.ui.hide("emu-drm-section");
     }
     apply_emu_start_over_visibility(app);
-    let (title, description, home) = (
-        t!(app, if on { "emulator.editTitle" } else { "emulator.title" }),
-        t!(app, if on { "emulator.editDescription" } else { "emulator.description" }),
-        t!(app, if on { "emulator.backToHome" } else { "emulator.goToHome" }),
-    );
-    app.ui.set_text("emu-header", title);
-    app.ui.set_text("emu-description", description);
-    app.ui.set_text("btn-emu-new", home);
+    let (title, description, home) = if on {
+        ("emulator.editTitle", "emulator.editDescription", "emulator.backToHome")
+    } else {
+        ("emulator.title", "emulator.description", "emulator.goToHome")
+    };
+    app.ui.set_text_with(&app.i18n, "emu-header", move |i18n| tr!(i18n, title));
+    app.ui.set_text_with(&app.i18n, "emu-description", move |i18n| tr!(i18n, description));
+    app.ui.set_text_with(&app.i18n, "btn-emu-new", move |i18n| tr!(i18n, home));
     update_emu_action_buttons(app);
 }
 
@@ -1642,8 +1663,7 @@ pub fn open_emu_edit_from_history(app: &mut App, entry: Value) {
         let Ok(scanned) = scanned else { return history::show_folder_missing(app) };
         let patched: Vec<Value> = scanned.into_iter().filter(|f| truthy(&f["is_patched"])).collect();
         if patched.is_empty() {
-            let text = t!(app, "emulator.editNoPatches");
-            return history::show_history_banner(app, text, 6000, "error");
+            return history::show_history_banner(app, |i18n| i18n.t("emulator.editNoPatches").to_string(), 6000, "error");
         }
         app.state.emulator_available = true;
         app.state.emu.apply_complete = false;
@@ -1666,21 +1686,21 @@ pub fn open_emu_edit_from_history(app: &mut App, entry: Value) {
     });
 }
 
-pub fn set_emu_apply_status(app: &mut App, kind: &str, text: String, details: Option<String>) {
+pub fn set_emu_apply_status(app: &mut App, kind: &str, text: impl Fn(&I18n) -> String + 'static, details: Option<Localized>) {
     let mut classes: Vec<&'static str> = vec!["completion-message"];
     match kind {
         "success" => classes.push("completion-message--success"),
         "error" => classes.push("completion-message--error"),
         _ => {}
     }
-    let details = details.filter(|d| !d.is_empty());
+    let details = details.filter(|details| !details(&app.i18n).is_empty());
     if details.is_some() {
         classes.push("completion-message--details");
     }
     app.ui.set_classes("emu-apply-status", &classes);
-    app.ui.set_text("emu-apply-status", match details {
-        Some(details) => format!("{text}\n\n{details}"),
-        None => text,
+    app.ui.set_text_with(&app.i18n, "emu-apply-status", move |i18n| match &details {
+        Some(details) => format!("{}\n\n{}", text(i18n), details(i18n)),
+        None => text(i18n),
     });
 }
 
@@ -1743,8 +1763,7 @@ pub fn click(app: &mut App, id: &str) -> bool {
         "emu-download-modal>modal__backdrop" => cancel_emu_download(app),
         "btn-emu-update-gbe" => update_emu_in_place(app),
         "btn-av-retry" => {
-            let applying = t!(app, "emulator.applying");
-            set_emu_apply_status(app, "busy", applying, None);
+            set_emu_apply_status(app, "busy", |i18n| tr!(i18n, "emulator.applying"), None);
             apply_emu_replacement(app);
         }
         "btn-emu-webapi-save" => {

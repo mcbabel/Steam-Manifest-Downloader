@@ -157,6 +157,9 @@ When telemetry is enabled, the app sends small events describing:
   - `settings_saved` — which settings were changed, by name only (for example
     `proxy` or `max_retries`), never the new value, and `emulator` when the
     Steam Web API key or the media choice was saved in the emulator step
+  - `language_switched` — the interface language was changed in the settings
+    while the app was running, with the old and the new language code (`en`,
+    `de`)
   - `cli_command` — which command line command ran (`download`, `search`,
     `history`) and which of its options were used, as true or false
   - `heartbeat` and `session_end` — see *Time in the app* below

@@ -219,12 +219,12 @@ fn hint_patterns() -> &'static [(Regex, &'static str); 3] {
     })
 }
 
-pub fn emu_error_hint(app: &App, error: &str) -> String {
-    hint_patterns().iter().find(|(pattern, _)| pattern.is_match(error)).map(|(_, key)| app.i18n.t(key).to_string()).unwrap_or_default()
+pub fn emu_error_hint(i18n: &crate::i18n::I18n, error: &str) -> String {
+    hint_patterns().iter().find(|(pattern, _)| pattern.is_match(error)).map(|(_, key)| i18n.t(key).to_string()).unwrap_or_default()
 }
 
-pub fn with_emu_hint(app: &App, text: &str, sources: &[&str]) -> String {
-    match sources.iter().map(|source| emu_error_hint(app, source)).find(|hint| !hint.is_empty()) {
+pub fn with_emu_hint(i18n: &crate::i18n::I18n, text: &str, sources: &[&str]) -> String {
+    match sources.iter().map(|source| emu_error_hint(i18n, source)).find(|hint| !hint.is_empty()) {
         Some(hint) => format!("{text}\n\n{hint}"),
         None => text.to_string(),
     }

@@ -5,7 +5,8 @@ use super::{account, select, settings, steps, telemetry, ui};
 use crate::app::state::{Depot, ParsedData, Repo};
 use crate::app::App;
 use crate::dom::Dom;
-use crate::t;
+use crate::i18n::Text;
+use crate::{t, tr};
 
 pub fn perform_search(app: &mut App) {
     steps::hide_autocomplete(app, "search-autocomplete");
@@ -17,8 +18,7 @@ pub fn perform_search(app: &mut App) {
     let app_id = match digits.parse::<u64>() {
         Ok(value) if value > 0 => value,
         _ => {
-            let message = t!(app, "search.invalidAppId");
-            return show_search_error(app, message);
+            return show_search_error(app, |i18n| i18n.t("search.invalidAppId").to_string());
         }
     };
     app.ui.hide("search-error");
@@ -68,9 +68,8 @@ pub fn perform_search(app: &mut App) {
             }
             Err(error) => {
                 emit_search_outcome(app, 0, Some("error"));
-                let message = app.i18n.localize_error(&error);
-                show_search_error(app, message);
                 telemetry::report_error(app, "search", Some(&error), None);
+                show_search_error(app, move |i18n| i18n.localize_error(&error));
             }
         }
     });
@@ -84,18 +83,18 @@ fn emit_search_outcome(app: &mut App, repo_count: usize, probe: Option<&str>) {
 }
 
 fn show_search_no_results(app: &mut App, app_id: u64) {
-    let title = t!(app, "search.noResultsTitle", appId = app_id);
-    let text = t!(app, "search.noResultsText");
+    let title = Text::new(&app.i18n, move |i18n| tr!(i18n, "search.noResultsTitle", appId = app_id));
+    let text = Text::new(&app.i18n, |i18n| tr!(i18n, "search.noResultsText"));
     let actions = vec![
         (
-            t!(app, "search.manageSources"),
+            Text::new(&app.i18n, |i18n| tr!(i18n, "search.manageSources")),
             ui::action(|app| {
                 app.emit_event("advice_action", json!({ "advice": "search_no_results", "action": "sources" }));
                 settings::open_settings(app, Some("sources"));
             }),
         ),
         (
-            t!(app, "search.useUpload"),
+            Text::new(&app.i18n, |i18n| tr!(i18n, "search.useUpload")),
             ui::action(|app| {
                 app.emit_event("advice_action", json!({ "advice": "search_no_results", "action": "upload" }));
                 steps::switch_tab(app, "upload");
@@ -107,8 +106,8 @@ fn show_search_no_results(app: &mut App, app_id: u64) {
     app.emit_event("advice_shown", json!({ "advice": "search_no_results" }));
 }
 
-pub fn show_search_error(app: &mut App, message: String) {
-    app.ui.set_text("search-error", message);
+pub fn show_search_error(app: &mut App, message: impl Fn(&crate::i18n::I18n) -> String + 'static) {
+    app.ui.set_text_with(&app.i18n, "search-error", message);
     app.ui.show("search-error");
 }
 
@@ -219,8 +218,7 @@ pub fn proceed_from_search(app: &mut App) {
             app.state.search_key_vdf_keys = (!raw["depot_keys"].is_null()).then(|| raw["depot_keys"].clone());
             app.ui.hide("manifest-loading");
             if depots.is_empty() {
-                let message = t!(app, "errors.noManifests");
-                show_search_error(app, message);
+                show_search_error(app, |i18n| i18n.t("errors.noManifests").to_string());
                 telemetry::report_error(app, "manifests", None, Some("errors.noManifests"));
                 app.ui.show("search-next-row");
                 return;
@@ -230,9 +228,8 @@ pub fn proceed_from_search(app: &mut App) {
         }
         Err(error) => {
             app.ui.hide("manifest-loading");
-            let message = app.i18n.localize_error(&error);
-            show_search_error(app, message);
             telemetry::report_error(app, "manifests", Some(&error), None);
+            show_search_error(app, move |i18n| i18n.localize_error(&error));
             app.ui.show("search-next-row");
         }
     });

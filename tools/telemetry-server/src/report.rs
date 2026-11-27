@@ -589,6 +589,7 @@ const FEATURES: &[(&str, &str, &str)] = &[
     ("Proxy test", "proxy_tested", "ok"),
     ("Settings opened", "settings_opened", ""),
     ("Settings changed", "settings_saved", "keys"),
+    ("Language switched to", "language_switched", "to"),
     ("Theme", "theme_toggled", "to"),
     ("Keyboard shortcuts", "shortcut_key", "key"),
     ("Bug report", "bug_report_opened", "source"),

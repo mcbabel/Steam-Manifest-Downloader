@@ -2,12 +2,13 @@ use egui::Key;
 use serde_json::{json, Value};
 
 use super::picker::{self, Outcome, Picker};
-use super::select::steam_language_name;
+use super::select::steam_language_label;
 use super::util::{escape_html, str_of};
 use super::{account, download_control, journey, select_picker, shortcuts, sources, telemetry, ui};
 use crate::app::{view, App};
 use crate::dom::Dom;
-use crate::t;
+use crate::i18n::{fixed, localized, Localized};
+use crate::{t, tr};
 
 const SECTION_KEY: &str = "settingsSection";
 const SECTIONS: [&str; 6] = ["general", "downloads", "depots", "sources", "steam", "privacy"];
@@ -31,7 +32,6 @@ pub struct SettingsUi {
     pub language: String,
     pub regions: Option<Vec<Value>>,
     pub search_hit: Option<bool>,
-    pub language_restart: bool,
 }
 
 pub fn open_settings(app: &mut App, target: Option<&str>) {
@@ -82,7 +82,7 @@ fn populate(app: &mut App, settings: &Value) {
     app.ui.set_value("steam-path-input", str_of(settings, "steam_path"));
     refresh_steam_path_status(app);
     app.ui.hide("proxy-error");
-    set_proxy_status(app, "", String::new());
+    set_proxy_status(app, "", |_| String::new());
     app.ui.set_value("hubcap-apikey-input", str_of(settings, "hubcap_api_key"));
     app.ui.set_value("ryuu-apikey-input", str_of(settings, "ryuu_api_key"));
     app.ui.set_value("steam-webapi-key-input", str_of(settings, "steam_web_api_key"));
@@ -114,24 +114,28 @@ fn populate(app: &mut App, settings: &Value) {
 fn load_build_info(app: &mut App) {
     app.tasks.call("get_build_info", Value::Null, |app, info: Result<Value, String>| {
         let Ok(info) = info else { return };
-        let (text, class): (String, &'static str) = match info["channel"].as_str() {
-            Some("stable") => (t!(app, "settings.channelStable"), "build-info__badge--stable"),
-            Some("dev") => (t!(app, "settings.channelDev"), "build-info__badge--dev"),
-            Some("dev-local") => (t!(app, "settings.channelDevLocal"), "build-info__badge--local"),
-            Some(other) if !other.is_empty() => (other.to_string(), "build-info__badge--local"),
-            _ => ("—".to_string(), "build-info__badge--local"),
+        let (text, class): (Localized, &'static str) = match info["channel"].as_str() {
+            Some("stable") => (localized(|i18n| i18n.t("settings.channelStable").to_string()), "build-info__badge--stable"),
+            Some("dev") => (localized(|i18n| i18n.t("settings.channelDev").to_string()), "build-info__badge--dev"),
+            Some("dev-local") => (localized(|i18n| i18n.t("settings.channelDevLocal").to_string()), "build-info__badge--local"),
+            Some(other) if !other.is_empty() => (fixed(other.to_string()), "build-info__badge--local"),
+            _ => (fixed("—".to_string()), "build-info__badge--local"),
         };
-        app.ui.set_text("build-info-channel", text);
+        app.ui.set_text_from(&app.i18n, "build-info-channel", text);
         app.ui.set_classes("build-info-channel", &["build-info__badge", class]);
         let or = |key: &str, fallback: String| super::util::opt_str(&info, key).unwrap_or(fallback);
-        let unknown = t!(app, "common.unknown");
+        let or_key = |key: &str, fallback: &'static str| -> Localized {
+            match super::util::opt_str(&info, key) {
+                Some(value) => fixed(value),
+                None => localized(move |i18n| i18n.t(fallback).to_string()),
+            }
+        };
         app.ui.set_text("build-info-version", or("version", "—".to_string()));
-        app.ui.set_text("build-info-sha", or("gitSha", unknown.clone()));
-        app.ui.set_text("build-info-date", or("buildDate", unknown));
+        app.ui.set_text_from(&app.i18n, "build-info-sha", or_key("gitSha", "common.unknown"));
+        app.ui.set_text_from(&app.i18n, "build-info-date", or_key("buildDate", "common.unknown"));
         app.ui.set_text("build-info-profile", or("profile", "—".to_string()));
         app.ui.set_text("build-info-platform", format!("{} / {} · {}", or("targetOs", "?".to_string()), or("targetArch", "?".to_string()), or("package", "?".to_string())));
-        let diagnostic = or("diagnosticId", t!(app, "settings.diagnosticIdOff"));
-        app.ui.set_text("build-info-diagnostic", diagnostic);
+        app.ui.set_text_from(&app.i18n, "build-info-diagnostic", or_key("diagnosticId", "settings.diagnosticIdOff"));
         app.state.settings.build_info = Some(info);
         apply_engine_lock(app);
     });
@@ -146,17 +150,17 @@ pub fn close_settings(app: &mut App) {
 
 fn show_save_error(app: &mut App, error: &str) -> bool {
     let lower = error.to_lowercase();
+    let message = error.to_string();
+    let text = move |i18n: &crate::i18n::I18n| i18n.localize_error(&message);
     if ["server address", "without a path", "download region"].iter().any(|needle| lower.contains(needle)) {
-        let text = app.i18n.localize_error(error);
-        app.ui.set_text("download-server-error", text);
+        app.ui.set_text_with(&app.i18n, "download-server-error", text);
         app.ui.show("download-server-error");
         show_settings_section(app, "sources");
         app.ui.request_focus("download-server-input");
         return true;
     }
     if lower.contains("proxy") {
-        let text = app.i18n.localize_error(error);
-        app.ui.set_text("proxy-error", text);
+        app.ui.set_text_with(&app.i18n, "proxy-error", text);
         app.ui.show("proxy-error");
         show_settings_section(app, "sources");
         app.ui.request_focus("proxy-input");
@@ -226,7 +230,7 @@ pub fn save_settings(app: &mut App) {
                 tasks.invoke_raw("set_behavior_consent", json!({ "accept": behavior_on })).await?;
             }
             let sound = current["notification_sound"].as_bool().unwrap_or(true);
-            let restart = tasks
+            let switch_to = tasks
                 .ask(move |app| {
                     app.state.settings.saved_telemetry = telemetry_on;
                     if behavior_on != saved_behavior {
@@ -245,15 +249,16 @@ pub fn save_settings(app: &mut App) {
                     app.state.notification_sound_enabled = sound;
                     download_control::check_dot_net(app);
                     shortcuts::check_steam_library_support(app, |_| {});
-                    app.state.settings.language_restart
+                    Some(app.state.settings.language.clone()).filter(|code| !code.is_empty() && code != app.i18n.code())
                 })
                 .await
-                .unwrap_or(false);
-            if restart {
-                tasks.post(|app| app.restart());
-                return Ok(());
-            }
+                .flatten();
             tasks.post(move |app| {
+                if let Some(code) = switch_to {
+                    let from = app.i18n.code().to_string();
+                    app.set_language(&code);
+                    app.emit_event("language_switched", json!({ "from": from, "to": app.i18n.code() }));
+                }
                 if changed {
                     let saved = t!(app, "settings.saved");
                     ui::show_toast(app, saved, "success", 4000);
@@ -365,18 +370,18 @@ fn game_language_values() -> impl Iterator<Item = &'static str> {
     std::iter::once("").chain(GAME_LANGUAGES)
 }
 
-fn game_language_label(app: &App, value: &str) -> String {
+fn game_language_label(i18n: &crate::i18n::I18n, value: &str) -> String {
     if value.is_empty() {
-        app.i18n.t("settings.gameLanguageAuto").to_string()
+        i18n.t("settings.gameLanguageAuto").to_string()
     } else {
-        steam_language_name(app, value)
+        steam_language_label(i18n, value)
     }
 }
 
 fn set_game_language(app: &mut App, value: &str) {
     app.state.settings.game_language = if GAME_LANGUAGES.contains(&value) { value.to_string() } else { String::new() };
-    let label = game_language_label(app, &app.state.settings.game_language.clone());
-    app.ui.set_text("game-language-label", label);
+    let value = app.state.settings.game_language.clone();
+    app.ui.set_text_with(&app.i18n, "game-language-label", move |i18n| game_language_label(i18n, &value));
 }
 
 fn game_language_index(app: &App) -> Option<usize> {
@@ -389,11 +394,11 @@ fn choose_game_language(app: &mut App, value: &str) {
     app.ui.request_focus("game-language-button");
 }
 
-fn set_proxy_status(app: &mut App, kind: &str, text: String) {
+fn set_proxy_status(app: &mut App, kind: &str, text: impl Fn(&crate::i18n::I18n) -> String + 'static) {
     set_status_line(app, "proxy-status", kind, text);
 }
 
-fn set_status_line(app: &mut App, id: &str, kind: &str, text: String) {
+fn set_status_line(app: &mut App, id: &str, kind: &str, text: impl Fn(&crate::i18n::I18n) -> String + 'static) {
     let classes: &[&'static str] = match kind {
         "busy" => &["proxy-status", "proxy-status--busy"],
         "ok" => &["proxy-status", "proxy-status--ok"],
@@ -401,7 +406,7 @@ fn set_status_line(app: &mut App, id: &str, kind: &str, text: String) {
         _ => &["proxy-status", "hidden"],
     };
     app.ui.set_classes(id, classes);
-    app.ui.set_text(id, text);
+    app.ui.set_text_with(&app.i18n, id, text);
 }
 
 fn proxy_kind(proxy: &str) -> &'static str {
@@ -421,21 +426,20 @@ fn test_proxy(app: &mut App) {
     let proxy = app.ui.value("proxy-input").trim().to_string();
     app.ui.hide("proxy-error");
     app.ui.set_disabled("btn-proxy-test", true);
-    let testing = t!(app, if proxy.is_empty() { "settings.proxyTestingDirect" } else { "settings.proxyTesting" });
-    set_proxy_status(app, "busy", testing);
+    let testing = if proxy.is_empty() { "settings.proxyTestingDirect" } else { "settings.proxyTesting" };
+    set_proxy_status(app, "busy", move |i18n| i18n.t(testing).to_string());
     app.tasks.call("test_proxy", json!({ "proxy": proxy.clone() }), move |app, result: Result<Value, String>| {
         match result {
             Ok(result) => {
                 let key = if result["proxy"].is_null() || result["proxy"] == "" { "settings.proxyOkDirect" } else { "settings.proxyOk" };
-                let text = format!("✓ {}", t!(app, key, ms = result["millis"].as_u64().unwrap_or(0)));
-                set_proxy_status(app, "ok", text);
+                let ms = result["millis"].as_u64().unwrap_or(0);
+                set_proxy_status(app, "ok", move |i18n| format!("✓ {}", tr!(i18n, key, ms = ms)));
                 app.emit_event("proxy_tested", json!({ "proxy": proxy_kind(&proxy), "ok": true }));
             }
             Err(error) => {
                 app.emit_event("proxy_tested", json!({ "proxy": proxy_kind(&proxy), "ok": false, "key": telemetry::error_key_or_unmatched(&error) }));
                 let key = if proxy.is_empty() { "settings.proxyFailedDirect" } else { "settings.proxyFailed" };
-                let text = format!("✗ {}", t!(app, key, error = app.i18n.localize_error(&error)));
-                set_proxy_status(app, "error", text);
+                set_proxy_status(app, "error", move |i18n| format!("✗ {}", tr!(i18n, key, error = i18n.localize_error(&error))));
             }
         }
         app.ui.set_disabled("btn-proxy-test", false);
@@ -444,18 +448,17 @@ fn test_proxy(app: &mut App) {
 
 fn refresh_steam_path_status(app: &mut App) {
     let path = app.ui.value("steam-path-input").trim().to_string();
-    let detecting = t!(app, "steamLibrary.detecting");
-    set_status_line(app, "steam-path-status", "busy", detecting);
+    set_status_line(app, "steam-path-status", "busy", |i18n| i18n.t("steamLibrary.detecting").to_string());
     let (command, args) = if path.is_empty() { ("steam_library_detect", Value::Null) } else { ("steam_library_check_dir", json!({ "path": path.clone() })) };
     app.tasks.call(command, args, move |app, install: Result<Value, String>| match install {
         Ok(install) => {
             let name = super::util::opt_str(&install, "persona_name").unwrap_or_else(|| str_of(&install, "user_id3"));
-            let text = format!("✓ {}", t!(app, if path.is_empty() { "settings.steamPathAuto" } else { "settings.steamPathFound" }, dir = str_of(&install, "steam_dir"), name = name));
-            set_status_line(app, "steam-path-status", "ok", text);
+            let key = if path.is_empty() { "settings.steamPathAuto" } else { "settings.steamPathFound" };
+            let dir = str_of(&install, "steam_dir");
+            set_status_line(app, "steam-path-status", "ok", move |i18n| format!("✓ {}", tr!(i18n, key, dir = dir, name = name)));
         }
         Err(error) => {
-            let text = format!("✗ {}", app.i18n.localize_error(&error));
-            set_status_line(app, "steam-path-status", "error", text);
+            set_status_line(app, "steam-path-status", "error", move |i18n| format!("✗ {}", i18n.localize_error(&error)));
         }
     });
 }
@@ -489,17 +492,13 @@ fn choose_steam_folder_for_shortcut(app: &mut App) {
                         app.ui.set_checked("shortcut-steam-library", true);
                     }
                 }),
-                Err(error) => {
-                    let text = app.i18n.localize_error(&error);
-                    app.ui.set_text("shortcut-steam-hint", text);
-                }
+                Err(error) => app.ui.set_text_with(&app.i18n, "shortcut-steam-hint", move |i18n| i18n.localize_error(&error)),
             });
         });
     });
 }
 
-fn fill_download_server(app: &mut App, settings: &Value) {
-    app.ui.hide("download-server-error");
+fn set_download_server_options(app: &mut App) {
     let regions = app.state.settings.regions.clone().unwrap_or_default();
     let mut options = vec![("auto".to_string(), t!(app, "settings.downloadServerAuto"))];
     for region in &regions {
@@ -510,6 +509,18 @@ fn fill_download_server(app: &mut App, settings: &Value) {
     }
     options.push(("custom".to_string(), t!(app, "settings.downloadServerCustom")));
     select_picker::set_options(app, "download-server-select", options);
+}
+
+pub fn language_changed(app: &mut App) {
+    if app.state.select_options.contains_key("download-server-select") {
+        set_download_server_options(app);
+    }
+}
+
+fn fill_download_server(app: &mut App, settings: &Value) {
+    app.ui.hide("download-server-error");
+    let regions = app.state.settings.regions.clone().unwrap_or_default();
+    set_download_server_options(app);
     let server = str_of(settings, "download_server").trim().to_string();
     let region = settings["download_region"].as_u64().unwrap_or(0);
     let value = if !server.is_empty() {
@@ -630,8 +641,7 @@ fn apply_engine_lock(app: &mut App) {
     }
     app.ui.set_checked("native-downloader-toggle", true);
     app.ui.set_disabled("native-downloader-toggle", true);
-    let hint = t!(app, "settings.nativeDownloaderOnly");
-    app.ui.set_text("native-downloader-hint", hint);
+    app.ui.set_text_with(&app.i18n, "native-downloader-hint", |i18n| i18n.t("settings.nativeDownloaderOnly").to_string());
     sync_engine_dependent_settings(app);
 }
 
@@ -640,16 +650,8 @@ fn sync_engine_dependent_settings(app: &mut App) {
     app.ui.set_class("dd-extra-args-row", "is-disabled", native);
 }
 
-fn update_settings_save_label(app: &mut App) {
-    let restart = !app.state.settings.language.is_empty() && app.state.settings.language != app.i18n.code();
-    let label = t!(app, if restart { "settings.languageRestartButton" } else { "settings.save" });
-    app.ui.set_text("btn-settings-save", label);
-    app.state.settings.language_restart = restart;
-}
-
 fn reset_settings_language(app: &mut App) {
     app.state.settings.language = app.i18n.code().to_string();
-    update_settings_save_label(app);
 }
 
 pub fn init(app: &mut App) {
@@ -719,7 +721,7 @@ pub fn input(app: &mut App, id: &str) -> bool {
             let query = app.ui.value(id).to_string();
             filter_settings(app, &query);
         }
-        "proxy-input" => set_proxy_status(app, "", String::new()),
+        "proxy-input" => set_proxy_status(app, "", |_| String::new()),
         "download-server-input" => app.ui.hide("download-server-error"),
         _ => return view::SETTINGS_INPUTS.iter().any(|(input, _)| *input == id),
     }
@@ -746,7 +748,6 @@ pub fn fill(app: &mut App, id: &'static str, dom: &mut Dom<'_>) -> bool {
             let active = app.state.settings.language.clone();
             if let Some(code) = ui::language_cards(app, dom, &active) {
                 app.state.settings.language = code.to_string();
-                update_settings_save_label(app);
             }
         }
         "game-language-menu" => {
@@ -756,7 +757,7 @@ pub fn fill(app: &mut App, id: &'static str, dom: &mut Dom<'_>) -> bool {
                 .map(|(index, value)| {
                     let active = if value == app.state.settings.game_language { " is-active" } else { "" };
                     let focus = if focused == Some(index) { " is-focused" } else { "" };
-                    format!(r#"<li class="history-sort__option{active}{focus}" data-click="game-language:{value}">{}</li>"#, escape_html(&game_language_label(app, value)))
+                    format!(r#"<li class="history-sort__option{active}{focus}" data-click="game-language:{value}">{}</li>"#, escape_html(&game_language_label(&app.i18n, value)))
                 })
                 .collect();
             if let Some(action) = dom.markup(markup) {

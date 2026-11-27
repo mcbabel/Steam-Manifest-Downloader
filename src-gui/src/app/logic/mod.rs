@@ -63,9 +63,13 @@ pub(crate) fn resolve_url(app: &App, url: &str) -> String {
 }
 
 pub(crate) fn language_changed(app: &mut App) {
+    ui::relocalize_next_steps(app);
+    progress::language_changed(app);
     ui::update_theme_button(app);
     ui::apply_shortcut_hints(app);
     emulator_settings::language_changed(app);
+    settings::language_changed(app);
+    emulator_extras::language_changed(app);
 }
 
 pub(crate) fn event(app: &mut App, channel: &str, payload: Value) {

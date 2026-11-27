@@ -7,7 +7,7 @@ use super::util::{date_medium, escape_html, format_bytes, opt_str, parse_date, s
 use super::telemetry;
 use crate::app::App;
 use crate::dom::Dom;
-use crate::t;
+use crate::tr;
 
 const SKIPPED_VERSION_KEY: &str = "skippedUpdateVersion";
 const RELEASE_REPO: &str = "MCbabel/Steam-Manifest-Downloader";
@@ -256,15 +256,15 @@ pub fn show_update_modal(app: &mut App, info: Value) {
     app.ui.set_text("update-current", current);
     match opt_str(&info, "date") {
         Some(date) => {
-            let shown = parse_date(&date).map(|d| date_medium(app.i18n.code(), &d)).unwrap_or(date);
-            app.ui.set_text("update-date", shown);
+            app.ui.set_text_with(&app.i18n, "update-date", move |i18n| parse_date(&date).map(|d| date_medium(i18n.code(), &d)).unwrap_or_else(|| date.clone()));
             show_style(app, "update-date-row", true);
         }
         None => show_style(app, "update-date-row", false),
     }
-    let notes = opt_str(&info, "body").map(|body| render_release_notes(&body)).filter(|html| !html.is_empty());
-    let notes = notes.unwrap_or_else(|| format!(r#"<p class="update-modal__empty">{}</p>"#, escape_html(app.i18n.t("modals.update.noReleaseNotes"))));
-    app.ui.set_html("update-notes", notes);
+    match opt_str(&info, "body").map(|body| render_release_notes(&body)).filter(|html| !html.is_empty()) {
+        Some(notes) => app.ui.set_html("update-notes", notes),
+        None => app.ui.set_html_with(&app.i18n, "update-notes", |i18n| format!(r#"<p class="update-modal__empty">{}</p>"#, escape_html(i18n.t("modals.update.noReleaseNotes")))),
+    }
     app.ui.hide("update-progress-wrap");
     show_style(app, "update-actions", true);
     app.ui.set_disabled("btn-update-now", false);
@@ -274,7 +274,7 @@ pub fn show_update_modal(app: &mut App, info: Value) {
     let method = str_of(&info, "installMethod");
     let external = !method.is_empty() && method != "self";
     app.ui.set_hidden("update-system-hint", !external);
-    app.state.update_commands = if external { update_commands_for(app, &method) } else { Vec::new() };
+    app.state.update_commands = if external { update_commands_for(&method) } else { Vec::new() };
     app.ui.set_hidden("btn-update-now", external);
     app.ui.set_hidden("btn-update-skip", external);
     app.ui.set_hidden("btn-update-notes-link", opt_str(&info, "releaseUrl").is_none());
@@ -290,15 +290,12 @@ fn open_external_url(app: &mut App, url: &str) {
     }
 }
 
-fn update_commands_for(app: &App, method: &str) -> Vec<(String, String)> {
+fn update_commands_for(method: &str) -> Vec<(&'static str, String)> {
     match method {
-        "flatpak" => vec![(String::new(), "flatpak update de.mcbabel.SteamManifestDownloader".to_string())],
-        "snap" => vec![(String::new(), "sudo snap refresh steam-manifest-downloader".to_string())],
-        "scoop" => vec![(String::new(), "scoop update steam-manifest-downloader".to_string())],
-        _ => vec![
-            (app.i18n.t("modals.update.aurBinLabel").to_string(), "paru -Syu steam-manifest-downloader-bin".to_string()),
-            (app.i18n.t("modals.update.aurSourceLabel").to_string(), "paru -Syu steam-manifest-downloader".to_string()),
-        ],
+        "flatpak" => vec![("", "flatpak update de.mcbabel.SteamManifestDownloader".to_string())],
+        "snap" => vec![("", "sudo snap refresh steam-manifest-downloader".to_string())],
+        "scoop" => vec![("", "scoop update steam-manifest-downloader".to_string())],
+        _ => vec![("modals.update.aurBinLabel", "paru -Syu steam-manifest-downloader-bin".to_string()), ("modals.update.aurSourceLabel", "paru -Syu steam-manifest-downloader".to_string())],
     }
 }
 
@@ -308,8 +305,8 @@ fn hide_update_modal(app: &mut App) {
 
 fn update_primary_label(app: &mut App, info: &Value) {
     let page = opt_str(info, "installerUrl").is_none() || info["updateKind"] == "page";
-    let label = t!(app, if page { "modals.update.openPage" } else { "modals.update.now" });
-    app.ui.set_text("btn-update-now", label);
+    let key = if page { "modals.update.openPage" } else { "modals.update.now" };
+    app.ui.set_text_with(&app.i18n, "btn-update-now", move |i18n| i18n.t(key).to_string());
 }
 
 fn set_update_progress(app: &mut App, done: f64, total: f64) {
@@ -318,11 +315,11 @@ fn set_update_progress(app: &mut App, done: f64, total: f64) {
         let percent = ((done / total) * 100.0).round().min(100.0);
         app.ui.remove_class("update-progress-fill", "progress-bar__fill--indeterminate");
         app.ui.set_style("update-progress-fill", "width", format!("{percent}%"));
-        let text = t!(app, "modals.update.progress", done = size(done), total = size(total), percent = percent);
-        app.ui.set_text("update-progress-text", text);
+        let (done, total) = (size(done), size(total));
+        app.ui.set_text_with(&app.i18n, "update-progress-text", move |i18n| tr!(i18n, "modals.update.progress", done = done, total = total, percent = percent));
     } else {
-        let text = t!(app, "modals.update.progressUnknown", done = size(done));
-        app.ui.set_text("update-progress-text", text);
+        let done = size(done);
+        app.ui.set_text_with(&app.i18n, "update-progress-text", move |i18n| tr!(i18n, "modals.update.progressUnknown", done = done));
     }
 }
 
@@ -341,11 +338,10 @@ fn perform_update(app: &mut App) {
     app.ui.set_disabled("btn-update-now", true);
     show_style(app, "btn-update-later", false);
     show_style(app, "btn-update-skip", false);
-    let downloading = t!(app, "modals.update.downloading");
-    app.ui.set_text("btn-update-now", downloading);
+    app.ui.set_text_with(&app.i18n, "btn-update-now", |i18n| i18n.t("modals.update.downloading").to_string());
     app.ui.show("update-progress-wrap");
-    let text = t!(app, if appimage { "modals.update.appImageDownloading" } else { "modals.update.installerDownloading" });
-    app.ui.set_text("update-progress-text", text);
+    let key = if appimage { "modals.update.appImageDownloading" } else { "modals.update.installerDownloading" };
+    app.ui.set_text_with(&app.i18n, "update-progress-text", move |i18n| i18n.t(key).to_string());
     app.ui.set_style("update-progress-fill", "width", "100%");
     app.ui.add_class("update-progress-fill", "progress-bar__fill--indeterminate");
     app.state.update_listening = appimage;
@@ -355,12 +351,10 @@ fn perform_update(app: &mut App) {
         app.state.update_listening = false;
         let Err(error) = result else { return };
         telemetry::report_error(app, "update_install", Some(&error), None);
-        let text = t!(app, "modals.update.failed", message = app.i18n.localize_error(&error));
-        app.ui.set_text("update-progress-text", text);
+        app.ui.set_text_with(&app.i18n, "update-progress-text", move |i18n| tr!(i18n, "modals.update.failed", message = i18n.localize_error(&error)));
         app.ui.remove_class("update-progress-fill", "progress-bar__fill--indeterminate");
         app.ui.set_style("update-progress-fill", "width", "0%");
-        let retry = t!(app, "common.retry");
-        app.ui.set_text("btn-update-now", retry);
+        app.ui.set_text_with(&app.i18n, "btn-update-now", |i18n| i18n.t("common.retry").to_string());
         app.ui.set_disabled("btn-update-now", false);
         show_style(app, "btn-update-later", true);
     });
@@ -381,8 +375,7 @@ pub fn event(app: &mut App, channel: &str, payload: &Value) -> bool {
         let (done, total) = (payload["done"].as_f64().unwrap_or(0.0), payload["total"].as_f64().unwrap_or(0.0));
         set_update_progress(app, done, total);
         if total > 0.0 && done >= total {
-            let restarting = t!(app, "modals.update.restarting");
-            app.ui.set_text("update-progress-text", restarting);
+            app.ui.set_text_with(&app.i18n, "update-progress-text", |i18n| i18n.t("modals.update.restarting").to_string());
         }
     }
     true
@@ -440,7 +433,7 @@ pub fn fill(app: &mut App, id: &'static str, dom: &mut Dom<'_>) -> bool {
         .iter()
         .enumerate()
         .map(|(index, (label, command))| {
-            let label = if label.is_empty() { String::new() } else { format!(r#"<div class="update-system-cmd__label">{}</div>"#, escape_html(label)) };
+            let label = if label.is_empty() { String::new() } else { format!(r#"<div class="update-system-cmd__label">{}</div>"#, escape_html(app.i18n.t(label))) };
             format!(
                 r#"<div class="update-system-cmd__row">{label}<div class="update-system-cmd__inner"><pre><code>{}</code></pre><button class="btn btn--outline btn--small update-system-cmd__copy" data-click="update-copy:{index}">{}</button></div></div>"#,
                 escape_html(command),

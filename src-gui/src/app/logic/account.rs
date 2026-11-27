@@ -6,7 +6,7 @@ use super::{search, select, settings, ui};
 use crate::app::state::{Depot, ParsedData, Repo};
 use crate::app::App;
 use crate::dom::{el, Dom};
-use crate::t;
+use crate::{t, tr};
 
 const BRANCH_PICKER: Picker = Picker { picker: "branch-picker", button: "branch-button", menu: "branch-menu" };
 
@@ -26,11 +26,11 @@ pub fn signed_in(app: &App) -> bool {
     app.state.account.info.is_some()
 }
 
-fn account_storage_text(app: &App, info: &Value) -> String {
+fn account_storage_key(info: &Value) -> &'static str {
     match info["storage"].as_str() {
-        Some("keychain") => app.i18n.t("account.storedKeychain").to_string(),
-        Some("file") => app.i18n.t("account.storedFile").to_string(),
-        _ => app.i18n.t("account.storedSession").to_string(),
+        Some("keychain") => "account.storedKeychain",
+        Some("file") => "account.storedFile",
+        _ => "account.storedSession",
     }
 }
 
@@ -45,17 +45,16 @@ pub fn load_account_status(app: &mut App, then: impl FnOnce(&mut App) + Send + '
 pub fn render_account_settings(app: &mut App) {
     match app.state.account.info.clone() {
         Some(info) => {
-            let status = t!(app, "account.signedInAs", name = str_of(&info, "accountName"));
-            app.ui.set_text("account-status", status);
-            let detail = account_storage_text(app, &info);
-            app.ui.set_text("account-detail", detail);
+            let name = str_of(&info, "accountName");
+            app.ui.set_text_with(&app.i18n, "account-status", move |i18n| tr!(i18n, "account.signedInAs", name = name));
+            let detail = account_storage_key(&info);
+            app.ui.set_text_with(&app.i18n, "account-detail", move |i18n| i18n.t(detail).to_string());
             app.ui.hide("btn-account-login");
             app.ui.show("btn-account-logout");
         }
         None => {
-            let (status, detail) = (t!(app, "account.signedOut"), t!(app, "account.signedOutHint"));
-            app.ui.set_text("account-status", status);
-            app.ui.set_text("account-detail", detail);
+            app.ui.set_text_with(&app.i18n, "account-status", |i18n| i18n.t("account.signedOut").to_string());
+            app.ui.set_text_with(&app.i18n, "account-detail", |i18n| i18n.t("account.signedOutHint").to_string());
             app.ui.show("btn-account-login");
             app.ui.hide("btn-account-logout");
         }
@@ -68,14 +67,14 @@ fn set_account_qr(app: &mut App, qr: Option<&Value>) {
     app.ui.set_class("account-qr", "account-qr--empty", app.state.account.qr.is_none());
 }
 
-fn set_account_modal_status(app: &mut App, text: String, tone: &str) {
+fn set_account_modal_status(app: &mut App, text: impl Fn(&crate::i18n::I18n) -> String + 'static, tone: &str) {
     let classes: &[&'static str] = match tone {
         "warning" => &["account-modal__status", "account-modal__status--warning"],
         "error" => &["account-modal__status", "account-modal__status--error"],
         _ => &["account-modal__status"],
     };
     app.ui.set_classes("account-modal-status", classes);
-    app.ui.set_text("account-modal-status", text);
+    app.ui.set_text_with(&app.i18n, "account-modal-status", text);
 }
 
 fn stop_account_polling(app: &mut App) {
@@ -99,8 +98,8 @@ fn schedule_account_poll(app: &mut App, seconds: u64) {
 }
 
 fn login_failed(app: &mut App, error: &str, reason: &str) {
-    let text = app.i18n.localize_error(error);
-    set_account_modal_status(app, text, "error");
+    let error = error.to_string();
+    set_account_modal_status(app, move |i18n| i18n.localize_error(&error), "error");
     app.ui.show("btn-account-retry");
     app.emit_event("account_login", json!({ "step": "failed", "reason": reason }));
 }
@@ -109,15 +108,13 @@ pub fn start_account_login(app: &mut App) {
     stop_account_polling(app);
     set_account_qr(app, None);
     app.ui.hide("btn-account-retry");
-    let loading = t!(app, "account.qrLoading");
-    set_account_modal_status(app, loading, "");
+    set_account_modal_status(app, |i18n| i18n.t("account.qrLoading").to_string(), "");
     app.ui.show("account-modal");
     app.emit_event("account_login", json!({ "step": "start" }));
     app.tasks.call("account_login_start", Value::Null, |app, qr: Result<Value, String>| match qr {
         Ok(qr) => {
             set_account_qr(app, Some(&qr));
-            let waiting = t!(app, "account.qrWaiting");
-            set_account_modal_status(app, waiting, "");
+            set_account_modal_status(app, |i18n| i18n.t("account.qrWaiting").to_string(), "");
             app.state.account.polling = true;
             app.state.account.interval = qr["intervalSecs"].as_u64().filter(|secs| *secs > 0).unwrap_or(5);
             let interval = app.state.account.interval;
@@ -150,8 +147,8 @@ fn poll_account_login(app: &mut App) {
                         app.state.account.interval = interval;
                     }
                 }
-                let text = t!(app, if result["scanned"].as_bool().unwrap_or(false) { "account.qrScanned" } else { "account.qrWaiting" });
-                set_account_modal_status(app, text, "");
+                let key = if result["scanned"].as_bool().unwrap_or(false) { "account.qrScanned" } else { "account.qrWaiting" };
+                set_account_modal_status(app, move |i18n| i18n.t(key).to_string(), "");
                 let interval = app.state.account.interval;
                 schedule_account_poll(app, interval);
             }
@@ -169,8 +166,7 @@ fn poll_account_login(app: &mut App) {
             Some("expired") => {
                 stop_account_polling(app);
                 set_account_qr(app, None);
-                let text = t!(app, "account.qrExpired");
-                set_account_modal_status(app, text, "warning");
+                set_account_modal_status(app, |i18n| i18n.t("account.qrExpired").to_string(), "warning");
                 app.ui.show("btn-account-retry");
                 app.emit_event("account_login", json!({ "step": "expired" }));
             }
@@ -311,8 +307,7 @@ fn update_branch_controls(app: &mut App) {
     app.ui.set_hidden("branch-label", others < 1 && !non_public);
     app.ui.set_hidden("branch-row", !signed || (others < 1 && !non_public));
     app.ui.set_hidden("branch-login-row", signed || others < 1);
-    let more = t!(app, "branch.moreBranches", count = others);
-    app.ui.set_text("branch-more", more);
+    app.ui.set_text_with(&app.i18n, "branch-more", move |i18n| tr!(i18n, "branch.moreBranches", count = others));
     let needs_password = non_public && info.as_ref().is_some_and(|info| info["passwordRequired"].as_bool().unwrap_or(false) && !info["available"].as_bool().unwrap_or(false));
     app.ui.set_hidden("branch-password", !needs_password);
     app.ui.set_hidden("use-account-row", !signed);
@@ -320,9 +315,9 @@ fn update_branch_controls(app: &mut App) {
     if non_public || app.state.account_mode {
         app.ui.set_checked("use-account-toggle", true);
     }
-    let hint = if signed && non_public { t!(app, "branch.hintBranch") } else { String::new() };
-    app.ui.set_hidden("branch-hint", hint.is_empty());
-    app.ui.set_text("branch-hint", hint);
+    let hint = signed && non_public;
+    app.ui.set_hidden("branch-hint", !hint);
+    app.ui.set_text_with(&app.i18n, "branch-hint", move |i18n| if hint { i18n.t("branch.hintBranch").to_string() } else { String::new() });
 }
 
 pub fn refresh_branch_section(app: &mut App) {
@@ -373,13 +368,11 @@ fn load_from_account(app: &mut App) {
         let depots = match depots {
             Ok(depots) => depots,
             Err(error) => {
-                let text = app.i18n.localize_error(&error);
-                return search::show_search_error(app, text);
+                return search::show_search_error(app, move |i18n| i18n.localize_error(&error));
             }
         };
         if depots.is_empty() {
-            let text = t!(app, "account.noDepots");
-            return search::show_search_error(app, text);
+            return search::show_search_error(app, |i18n| i18n.t("account.noDepots").to_string());
         }
         app.state.account_mode = true;
         app.state.search_repo = None;

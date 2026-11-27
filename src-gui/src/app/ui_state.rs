@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use crate::dom::{el, El};
+use crate::i18n::I18n;
 use crate::style::selector::DISABLED;
 
 #[derive(Default)]
@@ -18,7 +20,17 @@ pub struct UiState {
     styles: HashMap<String, Vec<(&'static str, String)>>,
     scroll: std::cell::RefCell<Option<String>>,
     flags: HashSet<String>,
+    recipes: HashMap<Slot, Recipe>,
 }
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Slot {
+    Text(String),
+    Html(String),
+    Attr(String, &'static str),
+}
+
+type Recipe = Rc<dyn Fn(&I18n) -> String>;
 
 impl UiState {
     fn name(&mut self, id: &str) -> &'static str {
@@ -128,8 +140,60 @@ impl UiState {
     }
 
     pub fn clear_content(&mut self, id: &str) {
+        self.forget_content(id);
         self.text.remove(id);
         self.html.remove(id);
+    }
+
+    fn forget_content(&mut self, id: &str) {
+        self.recipes.remove(&Slot::Text(id.to_string()));
+        self.recipes.remove(&Slot::Html(id.to_string()));
+    }
+
+    pub fn set_text_with(&mut self, i18n: &I18n, id: &str, recipe: impl Fn(&I18n) -> String + 'static) {
+        self.set_text(id, recipe(i18n));
+        self.recipes.insert(Slot::Text(id.to_string()), Rc::new(recipe));
+    }
+
+    pub fn set_text_from(&mut self, i18n: &I18n, id: &str, text: impl Into<crate::i18n::Localized>) {
+        let recipe: crate::i18n::Localized = text.into();
+        self.set_text(id, recipe(i18n));
+        self.recipes.insert(Slot::Text(id.to_string()), recipe);
+    }
+
+    pub fn set_html_with(&mut self, i18n: &I18n, id: &str, recipe: impl Fn(&I18n) -> String + 'static) {
+        self.set_html(id, recipe(i18n));
+        self.recipes.insert(Slot::Html(id.to_string()), Rc::new(recipe));
+    }
+
+    pub fn set_attr_with(&mut self, i18n: &I18n, id: &str, name: &'static str, recipe: impl Fn(&I18n) -> String + 'static) {
+        self.set_attr(id, name, recipe(i18n));
+        self.recipes.insert(Slot::Attr(id.to_string(), name), Rc::new(recipe));
+    }
+
+    pub fn text_recipe(&self, id: &str) -> crate::i18n::Localized {
+        match self.recipes.get(&Slot::Text(id.to_string())) {
+            Some(recipe) => recipe.clone(),
+            None => crate::i18n::fixed(self.text(id).unwrap_or_default()),
+        }
+    }
+
+    pub fn relocalize(&mut self, i18n: &I18n) {
+        let recipes: Vec<(Slot, Recipe)> = self.recipes.iter().map(|(slot, recipe)| (slot.clone(), recipe.clone())).collect();
+        for (slot, recipe) in recipes {
+            let value = recipe(i18n);
+            match slot {
+                Slot::Text(id) => {
+                    self.text.insert(id, value);
+                }
+                Slot::Html(id) => {
+                    self.html.insert(id, value);
+                }
+                Slot::Attr(id, name) => {
+                    self.attrs.insert((id, name), value);
+                }
+            }
+        }
     }
 
     pub fn set_style(&mut self, id: &str, property: &'static str, value: impl Into<String>) {
@@ -193,13 +257,13 @@ impl UiState {
     }
 
     pub fn set_text(&mut self, id: &str, text: impl Into<String>) {
+        self.forget_content(id);
         self.html.remove(id);
         self.text.insert(id.to_string(), text.into());
     }
 
     pub fn clear_text(&mut self, id: &str) {
-        self.text.remove(id);
-        self.html.remove(id);
+        self.clear_content(id);
     }
 
     pub fn html(&self, id: &str) -> Option<&str> {
@@ -207,6 +271,7 @@ impl UiState {
     }
 
     pub fn set_html(&mut self, id: &str, html: impl Into<String>) {
+        self.forget_content(id);
         self.text.remove(id);
         self.html.insert(id.to_string(), html.into());
     }
@@ -248,10 +313,12 @@ impl UiState {
     }
 
     pub fn set_attr(&mut self, id: &str, name: &'static str, value: impl Into<String>) {
+        self.recipes.remove(&Slot::Attr(id.to_string(), name));
         self.attrs.insert((id.to_string(), name), value.into());
     }
 
     pub fn remove_attr(&mut self, id: &str, name: &'static str) {
+        self.recipes.remove(&Slot::Attr(id.to_string(), name));
         self.attrs.remove(&(id.to_string(), name));
     }
 }
@@ -275,5 +342,28 @@ mod tests {
         assert_eq!(ui.text("upload-error"), Some("broken"));
         ui.set_html("upload-error", "<b>x</b>");
         assert_eq!(ui.text("upload-error"), None);
+    }
+
+    #[test]
+    fn recipes_follow_the_language_until_the_slot_is_written_again() {
+        let mut ui = UiState::default();
+        let english = I18n::new("en");
+        let german = I18n::new("de");
+        ui.set_text_with(&english, "btn-download", |i18n| i18n.t("select.downloadSelected").to_string());
+        assert_eq!(ui.text("btn-download"), Some(english.t("select.downloadSelected")));
+        ui.relocalize(&german);
+        assert_eq!(ui.text("btn-download"), Some(german.t("select.downloadSelected")));
+        ui.set_text("btn-download", "fixed");
+        ui.relocalize(&english);
+        assert_eq!(ui.text("btn-download"), Some("fixed"));
+        ui.set_attr_with(&english, "btn-download", "title", |i18n| i18n.t("select.downloadSelected").to_string());
+        ui.remove_attr("btn-download", "title");
+        ui.relocalize(&german);
+        assert_eq!(ui.attr("btn-download", "title"), None);
+        ui.set_html_with(&english, "btn-download", |i18n| format!("<b>{}</b>", i18n.t("select.downloadSelected")));
+        ui.clear_content("btn-download");
+        ui.relocalize(&german);
+        assert_eq!(ui.html("btn-download"), None);
+        assert_eq!(ui.text("btn-download"), None);
     }
 }

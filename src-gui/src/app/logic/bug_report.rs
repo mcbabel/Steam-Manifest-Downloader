@@ -49,19 +49,19 @@ pub fn copy_build_info(app: &mut App) {
     });
 }
 
-fn diagnostic_lines(app: &App, info: &Value) -> Vec<String> {
+fn diagnostic_lines(i18n: &crate::i18n::I18n, info: &Value) -> Vec<String> {
     vec![
         format!("App version: {} ({}, {})", field(info, "version", "unknown"), field(info, "channel", "unknown"), field(info, "gitSha", "unknown")),
         format!("Platform: {}/{}, {}", field(info, "targetOs", "?"), field(info, "targetArch", "?"), field(info, "package", "unknown")),
         format!("Engine: {}", field(info, "engine", "unknown")),
-        format!("Language: {}", app.i18n.code()),
+        format!("Language: {}", i18n.code()),
         format!("Diagnostic ID: {}", field(info, "diagnosticId", "statistics off")),
     ]
 }
 
 fn recent_log_lines(app: &App, max: usize) -> Vec<String> {
     let lines = &app.state.terminal;
-    lines[lines.len().saturating_sub(max)..].iter().map(|(_, text)| text.clone()).collect()
+    lines[lines.len().saturating_sub(max)..].iter().map(|(_, text)| text.as_str().to_string()).collect()
 }
 
 fn with_build_info(app: &mut App, then: impl FnOnce(&mut App, Value) + Send + 'static) {
@@ -91,8 +91,7 @@ pub fn open_bug_report(app: &mut App, prefill: Prefill) {
     app.ui.hide("bug-report-error");
     app.state.bug_report_source = if prefill.source.is_empty() { "manual" } else { prefill.source };
     with_build_info(app, |app, info| {
-        let preview = diagnostic_lines(app, &info).join(" · ");
-        app.ui.set_text("bug-diag-preview", preview);
+        app.ui.set_text_with(&app.i18n, "bug-diag-preview", move |i18n| diagnostic_lines(i18n, &info).join(" · "));
         app.ui.show("bug-report-modal");
         app.ui.request_focus("bug-title");
     });
@@ -156,8 +155,7 @@ fn submit_bug_report(app: &mut App) {
     app.ui.set_class("bug-title", "is-invalid", title.is_empty());
     app.ui.set_class("bug-what", "is-invalid", what.trim().is_empty());
     if title.is_empty() || what.trim().is_empty() {
-        let required = t!(app, "bugReport.required");
-        app.ui.set_text("bug-report-error", required);
+        app.ui.set_text_with(&app.i18n, "bug-report-error", |i18n| i18n.t("bugReport.required").to_string());
         app.ui.show("bug-report-error");
         return app.ui.request_focus(if title.is_empty() { "bug-title" } else { "bug-what" });
     }
@@ -168,7 +166,7 @@ fn submit_bug_report(app: &mut App) {
             what,
             steps: app.ui.value("bug-steps").to_string(),
             expected: app.ui.value("bug-expected").to_string(),
-            diag: with_diag.then(|| diagnostic_lines(app, &info)),
+            diag: with_diag.then(|| diagnostic_lines(&app.i18n, &info)),
             log: with_log.then(|| recent_log_lines(app, 60)),
         };
         let mut url = issue_url(&info, &title, &parts);

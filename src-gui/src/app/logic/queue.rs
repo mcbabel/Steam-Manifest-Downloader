@@ -5,7 +5,7 @@ use super::{account, download_control, emulator, history, progress, select, tele
 use crate::app::state::{Depot, ParsedData};
 use crate::app::App;
 use crate::dom::Dom;
-use crate::t;
+use crate::{t, tr};
 
 const QUEUE_NEXT_DELAY_SECONDS: u64 = 5;
 
@@ -16,8 +16,10 @@ fn update_queue_badge(app: &mut App, queue: Option<Vec<Value>>) {
     let count = app.state.queue.len();
     app.ui.set_text("queue-badge", count.to_string());
     app.ui.set_hidden("queue-badge", count == 0);
-    let label = t!(app, "queue.title");
-    app.ui.set_attr("btn-queue", "title", if count > 0 { format!("{label} ({count})") } else { label });
+    app.ui.set_attr_with(&app.i18n, "btn-queue", "title", move |i18n| {
+        let label = i18n.t("queue.title");
+        if count > 0 { format!("{label} ({count})") } else { label.to_string() }
+    });
 }
 
 pub fn refresh_queue(app: &mut App) {
@@ -90,14 +92,13 @@ fn render_queue(app: &mut App) {
     app.ui.set_hidden("queue-running", current.is_none());
     if let Some(current) = current {
         let name = opt_str(&current, "game_name").unwrap_or_else(|| format!("App {}", str_of(&current, "app_id")));
-        let text = t!(app, "queue.running", name = name);
-        app.ui.set_text("queue-running", text);
+        app.ui.set_text_with(&app.i18n, "queue-running", move |i18n| tr!(i18n, "queue.running", name = name));
     }
     let busy = app.state.job_id.is_some() || app.state.queue_running;
     let empty = app.state.queue.is_empty();
     app.ui.set_disabled("btn-queue-start", (empty || busy) && !app.state.queue_running);
-    let label = t!(app, if app.state.queue_running { "queue.stop" } else { "queue.start" });
-    app.ui.set_text("btn-queue-start", label);
+    let key = if app.state.queue_running { "queue.stop" } else { "queue.start" };
+    app.ui.set_text_with(&app.i18n, "btn-queue-start", move |i18n| i18n.t(key).to_string());
     app.ui.set_disabled("btn-queue-clear", empty);
 }
 
@@ -217,8 +218,7 @@ pub fn queue_after_download(app: &mut App, outcome: &'static str) {
         if outcome != "failed" {
             download_control::save_pending_followup(app);
         }
-        let line = t!(app, "queue.nextIn", seconds = QUEUE_NEXT_DELAY_SECONDS);
-        progress::append_terminal_line(app, line, "info");
+        progress::append_terminal_text(app, "info", |i18n| tr!(i18n, "queue.nextIn", seconds = QUEUE_NEXT_DELAY_SECONDS));
         schedule_next(app, QUEUE_NEXT_DELAY_SECONDS * 1000);
     });
 }

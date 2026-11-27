@@ -76,6 +76,80 @@ pub fn is_available(code: &str) -> bool {
     AVAILABLE.iter().any(|(c, _)| *c == code)
 }
 
+pub type Localized = std::rc::Rc<dyn Fn(&I18n) -> String>;
+
+pub fn localized(recipe: impl Fn(&I18n) -> String + 'static) -> Localized {
+    std::rc::Rc::new(recipe)
+}
+
+pub type SharedText = std::sync::Arc<dyn Fn(&I18n) -> String + Send + Sync>;
+
+pub fn shared(recipe: impl Fn(&I18n) -> String + Send + Sync + 'static) -> SharedText {
+    std::sync::Arc::new(recipe)
+}
+
+pub fn no_text() -> SharedText {
+    std::sync::Arc::new(|_| String::new())
+}
+
+pub fn fixed(text: impl Into<String>) -> Localized {
+    let text = text.into();
+    std::rc::Rc::new(move |_| text.clone())
+}
+
+#[derive(Clone)]
+pub struct Text {
+    shown: String,
+    recipe: Option<Localized>,
+}
+
+impl Text {
+    pub fn fixed(text: impl Into<String>) -> Self {
+        Self { shown: text.into(), recipe: None }
+    }
+
+    pub fn new(i18n: &I18n, recipe: impl Fn(&I18n) -> String + 'static) -> Self {
+        Self { shown: recipe(i18n), recipe: Some(std::rc::Rc::new(recipe)) }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.shown
+    }
+
+    pub fn relocalize(&mut self, i18n: &I18n) {
+        if let Some(recipe) = &self.recipe {
+            self.shown = recipe(i18n);
+        }
+    }
+}
+
+impl From<&str> for Text {
+    fn from(text: &str) -> Self {
+        Self::fixed(text)
+    }
+}
+
+impl From<String> for Text {
+    fn from(text: String) -> Self {
+        Self::fixed(text)
+    }
+}
+
+impl From<Text> for Localized {
+    fn from(text: Text) -> Self {
+        match text.recipe {
+            Some(recipe) => recipe,
+            None => fixed(text.shown),
+        }
+    }
+}
+
+impl std::fmt::Debug for Text {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&self.shown, f)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct I18n {
     code: String,

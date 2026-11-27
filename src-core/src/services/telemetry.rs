@@ -446,6 +446,7 @@ const ALLOWED_EVENT_KINDS: &[&str] = &[
     "dlc_merged",
     "shortcut_key",
     "settings_saved",
+    "language_switched",
     "cli_command",
     "heartbeat",
     "session_end",
@@ -545,6 +546,16 @@ pub fn sanitize_props(kind: &str, props: serde_json::Value) -> serde_json::Value
                 })
                 .unwrap_or_default();
             map.insert("keys".to_string(), serde_json::Value::Array(keys));
+        }
+        "language_switched" => {
+            for field in ["from", "to"] {
+                let clean = map
+                    .get(field)
+                    .and_then(|v| v.as_str())
+                    .map(safe_label)
+                    .unwrap_or_else(|| "unknown".to_string());
+                map.insert(field.to_string(), serde_json::Value::String(clean));
+            }
         }
         "ui_screen" => sanitize_screen(&mut map),
         "proxy_tested" => {
@@ -993,6 +1004,14 @@ mod tests {
         );
         assert_eq!(props["key"], "backend.noSources");
         assert_eq!(props["area"], "unmatched");
+    }
+
+    #[test]
+    fn language_switches_only_carry_language_codes() {
+        assert!(is_safe_kind("language_switched"));
+        let props = sanitize_props("language_switched", serde_json::json!({ "from": "de", "to": "C:/Users/bob" }));
+        assert_eq!(props["from"], "de");
+        assert_eq!(props["to"], "unmatched");
     }
 
     #[test]

@@ -33,10 +33,10 @@ pub struct Repo {
 }
 
 pub struct NextSteps {
-    pub title: String,
-    pub text: String,
+    pub title: crate::i18n::Text,
+    pub text: crate::i18n::Text,
     pub error: bool,
-    pub actions: Vec<(String, Action)>,
+    pub actions: Vec<(crate::i18n::Text, Action)>,
 }
 
 #[derive(Default)]
@@ -106,10 +106,10 @@ pub struct State {
     pub depot_tags: HashMap<String, Vec<(String, String)>>,
     pub depot_custom: HashMap<String, String>,
     pub depot_latest: HashSet<String>,
-    pub depot_status: HashMap<String, String>,
+    pub depot_status: HashMap<String, crate::i18n::Localized>,
     pub depot_status_timer: HashMap<String, u64>,
     pub depot_fetching: HashSet<String>,
-    pub depot_empty_note: HashMap<String, String>,
+    pub depot_empty_note: HashMap<String, crate::i18n::Localized>,
     pub depot_nokey_removed: HashSet<String>,
     pub mark_keyless: bool,
     pub steam_keys_asked: Option<String>,
@@ -126,7 +126,7 @@ pub struct State {
     pub paused: bool,
     pub last_skipped_shown: u64,
     pub depot_progress: Vec<super::logic::progress::DepotProgress>,
-    pub terminal: Vec<(&'static str, String)>,
+    pub terminal: Vec<(&'static str, crate::i18n::Text)>,
     pub terminal_scroll: bool,
     pub speed: super::logic::progress::SpeedTracker,
     pub taskbar: super::logic::progress::Taskbar,
@@ -134,7 +134,7 @@ pub struct State {
     pub pending_history_entry: Option<Value>,
     pub download_started_at: Option<String>,
     pub last_failure_text: Option<String>,
-    pub mh_hint: Option<String>,
+    pub mh_hint: Option<crate::i18n::Text>,
     pub shutdown_timer: Option<u64>,
     pub shutdown_remaining: u32,
     pub resume_answer: Option<Box<dyn FnOnce(&mut App, Option<&'static str>)>>,
@@ -157,7 +157,7 @@ pub struct State {
     pub whats_new_url: Option<String>,
     pub bug_report_source: &'static str,
     pub pending_update: Option<Value>,
-    pub update_commands: Vec<(String, String)>,
+    pub update_commands: Vec<(&'static str, String)>,
     pub update_copied: Option<usize>,
     pub update_copy_timer: u64,
     pub update_listening: bool,

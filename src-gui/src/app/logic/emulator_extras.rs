@@ -7,7 +7,8 @@ use super::{select_picker, telemetry, ui};
 use crate::app::App;
 use crate::dom::{el, Dom};
 use crate::platform::FileFilter;
-use crate::t;
+use crate::i18n::I18n;
+use crate::{t, tr};
 
 const EXTRA_TABS: [&str; 4] = ["saves", "profile", "network", "mods"];
 const STATUS_IDS: [&str; 6] = ["emu-saves-status", "emu-ach-status", "emu-profile-status", "emu-broadcasts-status", "emu-lobby-status", "emu-mods-status"];
@@ -17,25 +18,28 @@ fn emu_extra_targets(app: &App) -> Vec<String> {
     list.iter().map(|t| str_of(t, "path")).filter(|p| !p.is_empty()).collect()
 }
 
-fn set_status(app: &mut App, id: &str, kind: &str, text: String) {
-    app.ui.set_hidden(id, text.is_empty());
+fn set_status(app: &mut App, id: &str, kind: &str, text: impl Fn(&I18n) -> String + 'static) {
+    app.ui.set_text_with(&app.i18n, id, text);
+    let empty = app.ui.text(id).is_none_or(str::is_empty);
+    app.ui.set_hidden(id, empty);
     app.ui.set_class(id, "dd-path__hint--error", kind == "error");
     app.ui.set_class(id, "dd-path__hint--success", kind == "success");
-    app.ui.set_text(id, text);
+}
+
+fn clear_status(app: &mut App, id: &str) {
+    set_status(app, id, "", |_| String::new());
 }
 
 fn armed_click(app: &mut App, button: &'static str, label_key: &'static str) -> bool {
     if app.state.emu.armed.remove(button).is_some() {
-        let label = t!(app, label_key);
-        app.ui.set_text(button, label);
+        app.ui.set_text_with(&app.i18n, button, move |i18n| tr!(i18n, label_key));
         app.ui.remove_class(button, "btn--danger");
         return true;
     }
     app.state.timer_serial += 1;
     let token = app.state.timer_serial;
     app.state.emu.armed.insert(button, token);
-    let confirm = t!(app, "emulator.achievements.confirm");
-    app.ui.set_text(button, confirm);
+    app.ui.set_text_with(&app.i18n, button, |i18n| tr!(i18n, "emulator.achievements.confirm"));
     app.ui.add_class(button, "btn--danger");
     let tasks = app.tasks.clone();
     app.tasks.spawn(async move {
@@ -43,8 +47,7 @@ fn armed_click(app: &mut App, button: &'static str, label_key: &'static str) -> 
         tasks.post(move |app| {
             if app.state.emu.armed.get(button) == Some(&token) {
                 app.state.emu.armed.remove(button);
-                let label = t!(app, label_key);
-                app.ui.set_text(button, label);
+                app.ui.set_text_with(&app.i18n, button, move |i18n| tr!(i18n, label_key));
                 app.ui.remove_class(button, "btn--danger");
             }
         });
@@ -144,13 +147,11 @@ fn zip_filter() -> Vec<FileFilter> {
 fn saves_done(app: &mut App, action: &'static str, key: &'static str, result: Result<Value, String>) {
     match result {
         Ok(count) => {
-            let text = t!(app, key, count = count);
-            set_status(app, "emu-saves-status", "success", text);
+            set_status(app, "emu-saves-status", "success", move |i18n| tr!(i18n, key, count = count));
             app.emit_event("emu_saves", json!({ "action": action, "ok": true }));
         }
         Err(error) => {
-            let text = app.i18n.localize_error(&error);
-            set_status(app, "emu-saves-status", "error", text);
+            set_status(app, "emu-saves-status", "error", move |i18n| i18n.localize_error(&error));
             app.emit_event("emu_saves", json!({ "action": action, "ok": false }));
         }
     }
@@ -165,8 +166,7 @@ fn backup_emu_saves(app: &mut App) {
         let Some(dest) = platform.save_file(name, zip_filter()).await else { return };
         tasks
             .ask(|app| {
-                let working = t!(app, "emulator.saves.working");
-                set_status(app, "emu-saves-status", "busy", working);
+                set_status(app, "emu-saves-status", "busy", |i18n| tr!(i18n, "emulator.saves.working"));
             })
             .await;
         let result = tasks.invoke::<Value>("emu_backup_saves", json!({ "folder": folder["path"], "dest": dest.to_string_lossy() })).await;
@@ -182,8 +182,7 @@ fn restore_emu_saves(app: &mut App) {
         let Some(archive) = platform.pick_file(None, zip_filter()).await else { return };
         tasks
             .ask(|app| {
-                let working = t!(app, "emulator.saves.working");
-                set_status(app, "emu-saves-status", "busy", working);
+                set_status(app, "emu-saves-status", "busy", |i18n| tr!(i18n, "emulator.saves.working"));
             })
             .await;
         let result = tasks.invoke::<Value>("emu_restore_saves", json!({ "folder": folder["path"], "archive": archive.to_string_lossy() })).await;
@@ -218,10 +217,9 @@ fn refresh_emu_achievements(app: &mut App) {
         let view = view.unwrap_or_else(|_| json!({ "rows": [], "stats_files": 0 }));
         let rows = view["rows"].as_array().cloned().unwrap_or_default();
         let earned = rows.iter().filter(|r| r["earned"] == true).count();
-        let count = if rows.is_empty() { String::new() } else { t!(app, "emulator.achievements.count", earned = earned, total = rows.len()) };
-        app.ui.set_text("emu-ach-count", count);
-        let none = t!(app, "emulator.achievements.none");
-        app.ui.set_text("emu-ach-empty", none);
+        let total = rows.len();
+        app.ui.set_text_with(&app.i18n, "emu-ach-count", move |i18n| if total == 0 { String::new() } else { tr!(i18n, "emulator.achievements.count", earned = earned, total = total) });
+        app.ui.set_text_with(&app.i18n, "emu-ach-empty", |i18n| tr!(i18n, "emulator.achievements.none"));
         app.ui.set_hidden("emu-ach-empty", !rows.is_empty());
         app.ui.set_disabled("btn-emu-ach-reset", earned == 0);
         app.ui.set_disabled("btn-emu-stats-reset", view["stats_files"].as_u64().unwrap_or(0) == 0);
@@ -240,14 +238,12 @@ fn reset_achievements(app: &mut App, names: Option<Vec<String>>) {
         match result {
             Ok(count) => {
                 if all {
-                    let text = t!(app, "emulator.achievements.lockedCount", count = count);
-                    set_status(app, "emu-ach-status", "success", text);
+                    set_status(app, "emu-ach-status", "success", move |i18n| tr!(i18n, "emulator.achievements.lockedCount", count = count));
                 }
                 app.emit_event("emu_achievements", json!({ "action": if all { "lock_all" } else { "lock_one" } }));
             }
             Err(error) => {
-                let text = app.i18n.localize_error(&error);
-                set_status(app, "emu-ach-status", "error", text);
+                set_status(app, "emu-ach-status", "error", move |i18n| i18n.localize_error(&error));
             }
         }
         refresh_emu_achievements(app);
@@ -259,13 +255,11 @@ fn reset_emu_stats(app: &mut App) {
     app.tasks.call("emu_reset_stats", json!({ "target": target, "appId": current_app_id_for_emu(app) }), |app, result: Result<Value, String>| {
         match result {
             Ok(count) => {
-                let text = t!(app, "emulator.achievements.statsCleared", count = count);
-                set_status(app, "emu-ach-status", "success", text);
+                set_status(app, "emu-ach-status", "success", move |i18n| tr!(i18n, "emulator.achievements.statsCleared", count = count));
                 app.emit_event("emu_achievements", json!({ "action": "clear_stats" }));
             }
             Err(error) => {
-                let text = app.i18n.localize_error(&error);
-                set_status(app, "emu-ach-status", "error", text);
+                set_status(app, "emu-ach-status", "error", move |i18n| i18n.localize_error(&error));
             }
         }
         refresh_emu_achievements(app);
@@ -289,12 +283,15 @@ fn refresh_emu_profile(app: &mut App) {
         app.ui.set_hidden("btn-emu-avatar-clear", avatar.is_empty());
         app.state.emu.pictures.remove(&avatar);
         load_picture(app, avatar);
-        let own = t!(app, "emulator.profile.ownSound");
-        let values = [("font", opt_str(&assets, "font")), ("achievement", opt_str(&assets, "achievement_sound").map(|_| own.clone())), ("friend", opt_str(&assets, "friend_sound").map(|_| own.clone()))];
-        for (kind, value) in values {
+        let values = [("font", opt_str(&assets, "font"), false), ("achievement", opt_str(&assets, "achievement_sound"), true), ("friend", opt_str(&assets, "friend_sound"), true)];
+        for (kind, value, sound) in values {
             app.ui.set_hidden(&format!("emu-asset-clear-{kind}"), value.is_none());
-            let text = value.unwrap_or_else(|| t!(app, if kind == "font" { "emulator.profile.defaultFont" } else { "emulator.profile.noSound" }));
-            app.ui.set_text(&format!("emu-asset-value-{kind}"), text);
+            let missing = if kind == "font" { "emulator.profile.defaultFont" } else { "emulator.profile.noSound" };
+            app.ui.set_text_with(&app.i18n, &format!("emu-asset-value-{kind}"), move |i18n| match &value {
+                Some(_) if sound => tr!(i18n, "emulator.profile.ownSound"),
+                Some(name) => name.clone(),
+                None => tr!(i18n, missing),
+            });
         }
         let count = ["avatar", "font", "achievement_sound", "friend_sound"].iter().filter(|key| opt_str(&assets, key).is_some()).count();
         set_emu_badge(app, "profile", &if count > 0 { count.to_string() } else { String::new() }, if count > 0 { "on" } else { "" });
@@ -309,22 +306,26 @@ fn emu_font_file_name(path: &str) -> String {
     cleaned.trim_start_matches('.').to_string()
 }
 
-fn apply_system_fonts(app: &mut App) {
+fn set_system_font_options(app: &mut App) {
+    let fonts = app.state.emu.system_fonts.clone().unwrap_or_default();
+    let head = t!(app, if fonts.is_empty() { "emulator.profile.systemFontsNone" } else { "emulator.profile.systemFontsPick" });
+    let options = std::iter::once((String::new(), head)).chain(fonts.iter().map(|font| (str_of(font, "path"), str_of(font, "name")))).collect();
+    select_picker::set_options(app, "emu-font-system", options);
+}
+
+pub fn apply_system_fonts(app: &mut App) {
     let fonts = app.state.emu.system_fonts.clone().unwrap_or_default();
     let current = str_of(&app.state.emu.overlay_assets, "font");
-    let head = t!(app, if fonts.is_empty() { "emulator.profile.systemFontsNone" } else { "emulator.profile.systemFontsPick" });
-    let mut options = vec![(String::new(), head)];
-    let mut selected = String::new();
-    for font in &fonts {
-        let path = str_of(font, "path");
-        if selected.is_empty() && !current.is_empty() && emu_font_file_name(&path) == current {
-            selected = path.clone();
-        }
-        options.push((path, str_of(font, "name")));
-    }
-    select_picker::set_options(app, "emu-font-system", options);
+    let selected = fonts.iter().map(|font| str_of(font, "path")).find(|path| !current.is_empty() && emu_font_file_name(path) == current).unwrap_or_default();
+    set_system_font_options(app);
     app.ui.set_value("emu-font-system", selected);
     app.ui.set_disabled("emu-font-system", fonts.is_empty());
+}
+
+pub fn language_changed(app: &mut App) {
+    if app.state.emu.system_fonts.is_some() {
+        set_system_font_options(app);
+    }
 }
 
 fn fill_emu_system_fonts(app: &mut App) {
@@ -345,12 +346,11 @@ fn profile_done(app: &mut App, asset: &str, action: &str, source: Option<&str>, 
     let ok = result.is_ok();
     match result {
         Ok(_) => {
-            let text = if action == "set" { t!(app, "emulator.profile.saved") } else { String::new() };
-            set_status(app, "emu-profile-status", if action == "set" { "success" } else { "" }, text);
+            let set = action == "set";
+            set_status(app, "emu-profile-status", if set { "success" } else { "" }, move |i18n| if set { tr!(i18n, "emulator.profile.saved") } else { String::new() });
         }
         Err(error) => {
-            let text = app.i18n.localize_error(&error);
-            set_status(app, "emu-profile-status", "error", text);
+            set_status(app, "emu-profile-status", "error", move |i18n| i18n.localize_error(&error));
         }
     }
     if ok || action == "set" {
@@ -434,13 +434,14 @@ fn save_emu_broadcasts(app: &mut App) {
     app.tasks.call("emu_set_broadcasts", json!({ "targets": targets, "list": list }), move |app, bad: Result<Vec<String>, String>| {
         match bad {
             Ok(bad) => {
-                let text = if bad.is_empty() { t!(app, "emulator.network.saved") } else { t!(app, "emulator.network.rejected", list = bad.join(", ")) };
-                set_status(app, "emu-broadcasts-status", if bad.is_empty() { "success" } else { "error" }, text);
-                app.emit_event("emu_network", json!({ "action": "broadcasts", "count": telemetry::count_bucket(entered.saturating_sub(bad.len())) }));
+                let kind = if bad.is_empty() { "success" } else { "error" };
+                let rejected = bad.join(", ");
+                let bad_count = bad.len();
+                set_status(app, "emu-broadcasts-status", kind, move |i18n| if rejected.is_empty() { tr!(i18n, "emulator.network.saved") } else { tr!(i18n, "emulator.network.rejected", list = rejected) });
+                app.emit_event("emu_network", json!({ "action": "broadcasts", "count": telemetry::count_bucket(entered.saturating_sub(bad_count)) }));
             }
             Err(error) => {
-                let text = app.i18n.localize_error(&error);
-                set_status(app, "emu-broadcasts-status", "error", text);
+                set_status(app, "emu-broadcasts-status", "error", move |i18n| i18n.localize_error(&error));
             }
         }
         refresh_emu_network(app);
@@ -449,8 +450,7 @@ fn save_emu_broadcasts(app: &mut App) {
 
 pub fn start_emu_lobby_connect(app: &mut App, allow_download: bool) {
     let (Some(target), Some(dir)) = (emu_extra_targets(app).into_iter().next(), app.state.download_dir.clone()) else { return };
-    let preparing = t!(app, "emulator.network.lobbyPreparing");
-    set_status(app, "emu-lobby-status", "busy", preparing);
+    set_status(app, "emu-lobby-status", "busy", |i18n| tr!(i18n, "emulator.network.lobbyPreparing"));
     let tasks = app.tasks.clone();
     app.tasks.spawn(async move {
         let path = match tasks.invoke::<String>("emu_lobby_connect", json!({ "gameDir": dir, "target": target, "allowDownload": allow_download })).await {
@@ -461,10 +461,9 @@ pub fn start_emu_lobby_connect(app: &mut App, allow_download: bool) {
                         app.state.emu.pending_download = None;
                         app.state.emu.lobby_retry = true;
                         emulator::show_emu_download_confirm(app, &info);
-                        return set_status(app, "emu-lobby-status", "", String::new());
+                        return clear_status(app, "emu-lobby-status");
                     }
-                    let text = if error == "GBE_TOOLS_MISSING" { t!(app, "emulator.network.lobbyMissing") } else { app.i18n.localize_error(&error) };
-                    set_status(app, "emu-lobby-status", "error", text);
+                    set_status(app, "emu-lobby-status", "error", move |i18n| if error == "GBE_TOOLS_MISSING" { tr!(i18n, "emulator.network.lobbyMissing") } else { i18n.localize_error(&error) });
                     app.emit_event("emu_network", json!({ "action": "lobby", "ok": false }));
                 });
             }
@@ -474,14 +473,13 @@ pub fn start_emu_lobby_connect(app: &mut App, allow_download: bool) {
             app.state.emu.download_listening = false;
             match launched {
                 Ok(_) => {
-                    let text = t!(app, "emulator.network.lobbyStarted");
-                    set_status(app, "emu-lobby-status", "success", text);
+                    set_status(app, "emu-lobby-status", "success", |i18n| tr!(i18n, "emulator.network.lobbyStarted"));
                     app.emit_event("emu_network", json!({ "action": "lobby", "ok": true }));
                 }
                 Err(error) => {
                     let proton = error == "WINDOWS_TOOL_ON_LINUX";
-                    let text = if proton { t!(app, "emulator.network.lobbyProton", path = relativize_emu_path(app, &path)) } else { app.i18n.localize_error(&error) };
-                    set_status(app, "emu-lobby-status", if proton { "success" } else { "error" }, text);
+                    let shown = relativize_emu_path(app, &path);
+                    set_status(app, "emu-lobby-status", if proton { "success" } else { "error" }, move |i18n| if proton { tr!(i18n, "emulator.network.lobbyProton", path = shown) } else { i18n.localize_error(&error) });
                     app.emit_event("emu_network", json!({ "action": "lobby", "ok": proton }));
                 }
             }
@@ -508,8 +506,7 @@ fn remove_emu_mod(app: &mut App, id: String) {
         match result {
             Ok(_) => app.emit_event("emu_mod", json!({ "action": "remove", "ok": true })),
             Err(error) => {
-                let text = app.i18n.localize_error(&error);
-                set_status(app, "emu-mods-status", "error", text);
+                set_status(app, "emu-mods-status", "error", move |i18n| i18n.localize_error(&error));
             }
         }
         refresh_emu_mods(app);
@@ -523,8 +520,7 @@ fn add_emu_mod(app: &mut App, directory: bool) {
         return;
     }
     if id.is_empty() {
-        let text = t!(app, "emulator.mods.needId");
-        set_status(app, "emu-mods-status", "error", text);
+        set_status(app, "emu-mods-status", "error", |i18n| tr!(i18n, "emulator.mods.needId"));
         return app.ui.request_focus("emu-mod-id");
     }
     let app_id = current_app_id_for_emu(app);
@@ -535,8 +531,7 @@ fn add_emu_mod(app: &mut App, directory: bool) {
         let Some(src) = picked else { return };
         tasks
             .ask(|app| {
-                let adding = t!(app, "emulator.mods.adding");
-                set_status(app, "emu-mods-status", "busy", adding);
+                set_status(app, "emu-mods-status", "busy", |i18n| tr!(i18n, "emulator.mods.adding"));
             })
             .await;
         let result = tasks.invoke::<Value>("emu_add_mod", json!({ "targets": targets, "appId": app_id, "id": id, "src": src.to_string_lossy() })).await;
@@ -544,15 +539,16 @@ fn add_emu_mod(app: &mut App, directory: bool) {
             match result {
                 Ok(item) => {
                     let other = opt_str(&item, "other_app");
-                    let note = other.as_ref().map(|other| format!("\n{}", t!(app, "emulator.mods.otherApp", app = other))).unwrap_or_default();
-                    let text = format!("{}{note}", t!(app, "emulator.mods.added", title = str_of(&item, "title")));
-                    set_status(app, "emu-mods-status", if other.is_some() { "error" } else { "success" }, text);
+                    let (shown_other, title) = (other.clone(), str_of(&item, "title"));
+                    set_status(app, "emu-mods-status", if other.is_some() { "error" } else { "success" }, move |i18n| {
+                        let note = shown_other.as_ref().map(|other| format!("\n{}", tr!(i18n, "emulator.mods.otherApp", app = other))).unwrap_or_default();
+                        format!("{}{note}", tr!(i18n, "emulator.mods.added", title = title))
+                    });
                     app.ui.set_value("emu-mod-id", "");
                     app.emit_event("emu_mod", json!({ "action": "add", "ok": true, "details": item["title"] != item["id"], "other_app": other.is_some() }));
                 }
                 Err(error) => {
-                    let text = app.i18n.localize_error(&error);
-                    set_status(app, "emu-mods-status", "error", text);
+                    set_status(app, "emu-mods-status", "error", move |i18n| i18n.localize_error(&error));
                     app.emit_event("emu_mod", json!({ "action": "add", "ok": false }));
                 }
             }
@@ -640,7 +636,7 @@ pub fn reset_emu_extras_view(app: &mut App) {
         set_emu_badge(app, tab, "", "");
     }
     for id in STATUS_IDS {
-        set_status(app, id, "", String::new());
+        clear_status(app, id);
     }
     app.ui.hide("emu-cold-steam");
     app.ui.set_checked("emu-method-replace", true);
