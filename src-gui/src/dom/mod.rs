@@ -420,7 +420,9 @@ fn measure_text_exact(ctx: &egui::Context, job: &LayoutJob, style: &Computed, co
         };
     }
     let layout = |max_width: f32| {
-        let galley = ctx.fonts_mut(|f| f.layout_job(prepared(job, style, max_width)));
+        let mut measured = prepared(job, style, max_width);
+        measured.halign = Align::Min;
+        let galley = ctx.fonts_mut(|f| f.layout_job(measured));
         let size = galley.size();
         if size.y <= 0.0 {
             return size;
@@ -1334,14 +1336,26 @@ impl<'a> Dom<'a> {
         self.tui.style(leaf_style).ui_measured(leaf, |ui, container| {
             let rect = container.full_container_without_border_and_padding();
             let width = container.unrounded_content_width();
-            let galley = if wraps_by_words(&style) {
-                ui.painter().layout_job(aligned(wrap::wrap(ui.ctx(), &job, width).job, &style))
-            } else {
-                ui.painter().layout_job(prepared(&job, &style, width + WRAP_SLACK))
-            };
+            let laid = if wraps_by_words(&style) { aligned(wrap::wrap(ui.ctx(), &job, width).job, &style) } else { prepared(&job, &style, width + WRAP_SLACK) };
+            let galley = ui.painter().layout_job(laid.clone());
             if !style.visible || container.first_frame() {
                 return;
             }
+            let exact_line = (style.text_align != TextAlign::Left && !style.centers_ink && !selectable && !style.ellipsis && galley.rows.len() == 1).then(|| {
+                let mut left = laid;
+                left.halign = Align::Min;
+                let text_width = ui.painter().layout_job(left.clone()).size().x;
+                let free = (width - text_width).max(0.0);
+                let offset = if style.text_align == TextAlign::Center { free / 2.0 } else { free };
+                if let Some(first) = left.sections.first_mut() {
+                    first.leading_space += offset;
+                }
+                (ui.painter().layout_job(left), container.exact_container().left(), offset, text_width)
+            });
+            let (galley, exact_line) = match exact_line {
+                Some((galley, left, offset, text_width)) => (galley, Some((left, offset, text_width))),
+                None => (galley, None),
+            };
             let line = LineBox::of(&style);
             let first = container.exact_content_top() + line.above;
             baselines.note(first, first + (galley.rows.len().max(1) - 1) as f32 * style.line_height_px());
@@ -1349,11 +1363,17 @@ impl<'a> Dom<'a> {
             let (galley, origin) = place_rows(galley, first, style.line_height_px());
             let rect = Rect::from_min_size(pos2(rect.left(), origin), rect.size());
             if let Some(record) = &cx.record {
-                let width = galley.size().x;
-                let left = match style.text_align {
-                    TextAlign::Left => rect.left(),
-                    TextAlign::Center => rect.center().x - width / 2.0,
-                    TextAlign::Right => rect.right() - width,
+                let (left, width) = match exact_line {
+                    Some((left, offset, text_width)) => (left + offset, text_width),
+                    None => {
+                        let width = galley.size().x;
+                        let left = match style.text_align {
+                            TextAlign::Left => rect.left(),
+                            TextAlign::Center => rect.center().x - width / 2.0,
+                            TextAlign::Right => rect.right() - width,
+                        };
+                        (left, width)
+                    }
                 };
                 let top = model_top;
                 let height = (galley.rows.len().max(1) - 1) as f32 * style.line_height_px() + line.content;
@@ -1368,10 +1388,11 @@ impl<'a> Dom<'a> {
                 child.add(egui::Label::new(galley).selectable(true));
                 return;
             }
-            let x = match style.text_align {
-                TextAlign::Left => rect.left(),
-                TextAlign::Center => rect.center().x,
-                TextAlign::Right => rect.right(),
+            let x = match (exact_line, style.text_align) {
+                (Some((left, _, _)), _) => left,
+                (None, TextAlign::Left) => rect.left(),
+                (None, TextAlign::Center) => rect.center().x,
+                (None, TextAlign::Right) => rect.right(),
             };
             let at = if style.centers_ink { ink_centered(ui.ctx(), &galley, pos2(x, rect.top()), container.parent_rect().center()) } else { pos2(x, rect.top()) };
             if !links.is_empty() {
