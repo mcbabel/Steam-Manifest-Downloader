@@ -39,6 +39,18 @@ runs:
       with:
         tool: cargo-packager@0.11.8
 
+    - name: Prepare the AppImage launcher
+      shell: bash
+      run: |
+        tools="${XDG_CACHE_HOME:-$HOME/.cache}/.cargo-packager/AppImage"
+        launcher="$tools/AppRun-$(uname -m)"
+        mkdir -p "$tools"
+        if [ ! -f "$launcher" ]; then
+          curl --fail --silent --show-error --location --retry 3 --output "$launcher" \
+            "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-$(uname -m)"
+        fi
+        chmod 755 "$launcher"
+
     - name: Build AppImage
       id: build
       shell: bash
@@ -68,5 +80,6 @@ runs:
         rm -rf squashfs-root
         "./$FILE" --appimage-extract >/dev/null
         test -x squashfs-root/usr/bin/steam-manifest-downloader
+        test "$(stat -c %a squashfs-root/AppRun)" = 755
         ls squashfs-root/*.desktop
         rm -rf squashfs-root
