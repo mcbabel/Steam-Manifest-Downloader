@@ -1,7 +1,7 @@
 name: Dependabot auto-merge
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize, closed]
   schedule:
     - cron: "40 5 * * *"
@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   automerge:
-    if: github.event_name == 'pull_request_target' && github.event.action != 'closed' && github.actor == 'dependabot[bot]' && github.event.pull_request.base.ref == 'dev'
+    if: github.event_name == 'pull_request' && github.event.action != 'closed' && github.actor == 'dependabot[bot]' && github.event.pull_request.base.ref == 'dev'
     runs-on: ubuntu-latest
     steps:
       - name: Read update metadata
@@ -22,8 +22,24 @@ jobs:
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Find minor updates of 0.x versions
+        id: zero
+        env:
+          COMMITS_URL: ${{ github.event.pull_request.commits_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          message=$(gh api "$COMMITS_URL" --jq '.[0].commit.message')
+          names=$(awk '
+            function flush() { if (name != "" && minor && version ~ /^0\./) print name; name = ""; version = ""; minor = 0 }
+            /^- dependency-name:/ { flush(); name = $3 }
+            /^  dependency-version:/ { version = $2 }
+            /^  update-type: version-update:semver-minor/ { minor = 1 }
+            END { flush() }
+          ' <<< "$message" | paste -sd, -)
+          echo "names=$names" >> "$GITHUB_OUTPUT"
+
       - name: Queue patch and minor updates for merge
-        if: steps.meta.outputs.update-type == 'version-update:semver-patch' || steps.meta.outputs.update-type == 'version-update:semver-minor'
+        if: steps.zero.outputs.names == '' && (steps.meta.outputs.update-type == 'version-update:semver-patch' || steps.meta.outputs.update-type == 'version-update:semver-minor')
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -34,10 +50,22 @@ jobs:
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh pr comment "$PR_URL" --body "Major update — not auto-merged. Needs a look before this lands on dev."
+        run: |
+          gh pr merge --disable-auto "$PR_URL" || true
+          gh pr comment "$PR_URL" --body "Major update — not auto-merged. Needs a look before this lands on dev."
+
+      - name: Leave minor updates of 0.x versions for review
+        if: steps.zero.outputs.names != '' && steps.meta.outputs.update-type != 'version-update:semver-major'
+        env:
+          NAMES: ${{ steps.zero.outputs.names }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh pr merge --disable-auto "$PR_URL" || true
+          gh pr comment "$PR_URL" --body "Minor update of a 0.x version ($NAMES). Such updates can break the build, so this is not auto-merged. Needs a look before it lands on dev."
 
   cleanup:
-    if: github.event_name != 'pull_request_target' || github.event.action == 'closed'
+    if: github.event_name != 'pull_request' || github.event.action == 'closed'
     runs-on: ubuntu-latest
     steps:
       - name: Delete Dependabot branches without an open pull request
