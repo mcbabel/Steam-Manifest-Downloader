@@ -22,7 +22,7 @@ impl Gradient {
 }
 
 pub fn gradient_text(painter: &Painter, pos: Pos2, galley: &Arc<Galley>, gradient: Gradient) {
-    let size = painter.fonts(|f| f.font_image_size());
+    let size = painter.fonts(|f| f.font_image_resolution());
     let normalizer = vec2(1.0 / size[0] as f32, 1.0 / size[1] as f32);
     let bounds = Rect::from_min_size(pos, galley.size());
     let mut mesh = Mesh::default();

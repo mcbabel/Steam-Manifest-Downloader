@@ -273,16 +273,16 @@ fn glyph_ink(ctx: &egui::Context, glyph: &egui::epaint::text::Glyph) -> Option<R
     if uv.is_nothing() {
         return None;
     }
-    let key = (glyph.chr, uv.min, uv.max, ctx.fonts(|fonts| fonts.font_image_size()));
+    let key = (glyph.chr, uv.min, uv.max, ctx.fonts(|fonts| fonts.font_image_resolution()));
     let mut known = KNOWN.get_or_init(Default::default).lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     *known.entry(key).or_insert_with(|| covered(&ctx.fonts(|fonts| fonts.image()), uv.min, uv.max))
 }
 
 fn covered(image: &egui::ColorImage, min: [u16; 2], max: [u16; 2]) -> Option<Rect> {
-    let [width, height] = image.size;
+    let [width, height] = image.resolution();
     let (left, top) = (usize::from(min[0]), usize::from(min[1]));
     let (right, bottom) = (usize::from(max[0]).min(width), usize::from(max[1]).min(height));
-    let cover = |x: usize, y: usize| f32::from(image.pixels[y * width + x].a()) / 255.0;
+    let cover = |x: usize, y: usize| f32::from(image.pixels()[y * width + x].a()) / 255.0;
     let column = |x: usize| (top..bottom).map(|y| cover(x, y)).fold(0.0, f32::max);
     let line = |y: usize| (left..right).map(|x| cover(x, y)).fold(0.0, f32::max);
     let first_column = (left..right).find(|x| column(*x) > 0.05)?;

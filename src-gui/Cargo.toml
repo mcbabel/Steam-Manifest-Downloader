@@ -17,9 +17,9 @@ default-sources = ["smd-core/default-sources"]
 
 [dependencies]
 smd-core = { path = "../src-core", default-features = false }
-eframe = { version = "0.37", default-features = false, features = ["accesskit", "clipboard", "links", "system_fonts", "wayland", "x11", "wgpu"] }
-egui = { version = "0.37", default-features = false, features = ["monochrome_emoji_fonts"] }
-egui_extras = { version = "0.37", default-features = false, features = ["svg", "image"] }
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "links", "system_fonts", "wayland", "x11", "wgpu"] }
+egui = { version = "0.38", default-features = false, features = ["monochrome_emoji_fonts"] }
+egui_extras = { version = "0.38", default-features = false, features = ["svg", "image"] }
 egui_taffy = { path = "vendor/egui_taffy" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 serde = { version = "1", features = ["derive"] }

@@ -9,7 +9,7 @@ repository = "https://github.com/PPakalns/egui_taffy/"
 publish = false
 
 [dependencies]
-egui = { version = "0.37", default-features = false }
+egui = { version = "0.38", default-features = false }
 log = { version = "0.4", default-features = false }
 parking_lot = { version = "0.12", features = ["arc_lock"] }
 stackbox = "0.2"
