@@ -1638,9 +1638,9 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
 name = "dryoc"
-version = "2.1.0"
+version = "2.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4812c08421e9af52c66ed6c5cd9437d48ce427de77991ca6c1418b4aadbf1b02"
+checksum = "2c708c2fdcd9584f36570f2d357eea8e3425331cdf02d14d4fd09a7ae00cd40b"
 dependencies = [
  "curve25519-dalek",
  "getrandom 0.4.3",
@@ -5689,9 +5689,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",
