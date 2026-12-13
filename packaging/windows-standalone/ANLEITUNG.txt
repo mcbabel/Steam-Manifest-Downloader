@@ -21,9 +21,7 @@ Emulator (gbe_fork), Steamless und der Steam-API-Bypass.
 
 Was du NICHT brauchst
 ---------------------
-- Keine .NET-Runtime. Der eingebaute Downloader kommt ohne aus. Nur wenn du
-  in den Einstellungen auf die "DepotDownloaderMod"-Engine umschaltest,
-  wird .NET 9 gebraucht.
+- Keine .NET-Runtime. Die Standalone-Version nutzt den eingebauten Rust-Downloader.
 - Keine Extra-Downloads für den Emulator.
 
 

@@ -27,7 +27,7 @@ are reviewed.
 The desktop app (`src-gui`) is written in Rust from the window down to the
 last button, with egui for drawing and taffy for the layout. There is also a
 terminal version (`src-tui`). Both share the Rust core in `src-core`.
-DepotDownloaderMod is embedded as an optional download engine.
+On Windows and Linux, add `--features embedded-ddm` to the Cargo commands to embed DepotDownloaderMod as a second engine. Standard builds use the Rust downloader alone.
 
 ### Prerequisites
 

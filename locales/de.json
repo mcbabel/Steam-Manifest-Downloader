@@ -989,7 +989,7 @@
     "folderStyleHint": "Für neue Downloads. Mit Unterstrichen oder Bindestrichen braucht man in Skripten und im Terminal keine Anführungszeichen. Spiele im Verlauf behalten ihren Ordner.",
     "nativeDownloader": "Download-Engine",
     "nativeDownloaderToggle": "Direkt von Steam laden (nativ, empfohlen)",
-    "nativeDownloaderOnly": "Auf diesem System gibt es nur den nativen Downloader. DepotDownloaderMod wird dafür nicht mitgeliefert.",
+    "nativeDownloaderOnly": "Diese Version lädt direkt von Steam herunter. DepotDownloaderMod ist nicht enthalten.",
     "nativeDownloaderHint": "Lädt Manifeste und Dateien direkt von Steam. Aus nutzt die alte DepotDownloaderMod-Engine.",
     "notificationSound": "Benachrichtigungston",
     "notificationSoundToggle": "Ton abspielen, wenn Downloads fertig sind",

@@ -21,8 +21,7 @@ Keep the "third-party" folder next to the .exe. It contains the emulator
 
 What you do NOT need
 --------------------
-- No .NET runtime. The built-in downloader works without it. .NET 9 is only
-  needed if you switch to the "DepotDownloaderMod" engine in Settings.
+- No .NET runtime. The standalone ZIP uses the built-in Rust downloader.
 - No extra downloads for the emulator.
 
 

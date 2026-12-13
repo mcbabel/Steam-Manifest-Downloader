@@ -578,8 +578,18 @@ fn filter_settings(app: &mut App, query: &str) {
         let mut groups: Vec<(&str, &str, bool)> = Vec::new();
         for (row, group, title, section, keys, title_keys) in view::SETTINGS_ROWS.iter().filter(|entry| entry.3 == panel) {
             let _ = section;
+            if app.ui.hidden(row) {
+                continue;
+            }
             let title_hit = searching && title_keys.iter().any(|key| app.i18n.t(key).to_lowercase().contains(&query));
-            let text: String = keys.iter().map(|key| crate::html::plain(app.i18n.t(key))).collect::<Vec<_>>().join(" ").to_lowercase();
+            let text = keys.iter().map(|key| {
+                let key = if *key == "settings.nativeDownloaderHint" && app.ui.disabled("native-downloader-toggle") {
+                    "settings.nativeDownloaderOnly"
+                } else {
+                    *key
+                };
+                crate::html::plain(app.i18n.t(key))
+            }).collect::<Vec<_>>().join(" ").to_lowercase();
             let hit = !searching || title_hit || text.contains(&query);
             app.ui.set_class(row, "is-filtered", !hit);
             match groups.iter_mut().find(|(name, _, _)| name == group) {
@@ -641,6 +651,7 @@ fn apply_engine_lock(app: &mut App) {
     }
     app.ui.set_checked("native-downloader-toggle", true);
     app.ui.set_disabled("native-downloader-toggle", true);
+    app.ui.hide("dd-extra-args-row");
     app.ui.set_text_with(&app.i18n, "native-downloader-hint", |i18n| i18n.t("settings.nativeDownloaderOnly").to_string());
     sync_engine_dependent_settings(app);
 }

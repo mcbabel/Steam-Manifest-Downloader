@@ -1,8 +1,8 @@
 use std::path::PathBuf;
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(all(feature = "embedded-ddm", any(target_os = "windows", target_os = "linux")))]
 use tokio::fs;
 
-#[cfg(target_os = "windows")]
+#[cfg(all(feature = "embedded-ddm", target_os = "windows"))]
 mod platform {
     pub const DDM_FILES: &[(&str, &[u8])] = &[
         ("DepotDownloaderMod.exe", include_bytes!("../../vendor/ddm-windows/DepotDownloaderMod.exe")),
@@ -19,7 +19,7 @@ mod platform {
     pub const EXE_NAME: &str = "DepotDownloaderMod.exe";
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "embedded-ddm", target_os = "linux"))]
 mod platform {
     pub const DDM_FILES: &[(&str, &[u8])] = &[
         ("DepotDownloaderMod", include_bytes!("../../vendor/ddm-linux/DepotDownloaderMod")),
@@ -27,14 +27,14 @@ mod platform {
     pub const EXE_NAME: &str = "DepotDownloaderMod";
 }
 
-pub const AVAILABLE: bool = cfg!(any(target_os = "windows", target_os = "linux"));
+pub const AVAILABLE: bool = cfg!(all(feature = "embedded-ddm", any(target_os = "windows", target_os = "linux")));
 
-#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+#[cfg(not(all(feature = "embedded-ddm", any(target_os = "windows", target_os = "linux"))))]
 pub async fn ensure_extracted() -> Result<PathBuf, String> {
-    Err("DepotDownloaderMod is not available on this system. The native downloader is used instead.".to_string())
+    Err("This build uses the native downloader only.".to_string())
 }
 
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(all(feature = "embedded-ddm", any(target_os = "windows", target_os = "linux")))]
 pub async fn ensure_extracted() -> Result<PathBuf, String> {
     let base_dir = std::env::temp_dir().join("SteamManifestDownloader").join("DepotDownloaderMod");
     let marker_file = base_dir.join(".extracted");

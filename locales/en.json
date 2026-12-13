@@ -989,7 +989,7 @@
     "folderStyleHint": "For new downloads. Underscores or dashes leave nothing scripts and terminals need quotes for. Games already in the history keep their folder.",
     "nativeDownloader": "Download engine",
     "nativeDownloaderToggle": "Download directly from Steam (native, recommended)",
-    "nativeDownloaderOnly": "On this system only the native downloader is available. DepotDownloaderMod is not shipped for it.",
+    "nativeDownloaderOnly": "This build downloads directly from Steam. It does not include DepotDownloaderMod.",
     "nativeDownloaderHint": "Loads manifests and files straight from Steam. Off uses the old DepotDownloaderMod engine.",
     "notificationSound": "Notification Sound",
     "notificationSoundToggle": "Play a sound when downloads complete",

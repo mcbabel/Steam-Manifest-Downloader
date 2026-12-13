@@ -380,7 +380,7 @@
               <ul class="rows">
                 <li>
                   <span class="rows__k">.net 9</span>
-                  <span class="rows__v"><strong>.NET 9.0 Desktop Runtime</strong>, Windows, optional. Only needed if you switch <strong>Settings, Download engine</strong> back to the legacy DepotDownloaderMod path. The default native engine is pure Rust and needs no runtime. <a href="https://dotnet.microsoft.com/en-us/download/dotnet/thank-you/runtime-desktop-9.0.16-windows-x64-installer">Download the .NET 9.0 Desktop Runtime</a></span>
+                  <span class="rows__v"><strong>.NET 9.0 Desktop Runtime</strong>, Windows, optional. Only needed if you built with <code>--features embedded-ddm</code> and selected DepotDownloaderMod in Settings. The default native engine is pure Rust and needs no runtime. <a href="https://dotnet.microsoft.com/en-us/download/dotnet/thank-you/runtime-desktop-9.0.16-windows-x64-installer">Download the .NET 9.0 Desktop Runtime</a></span>
                 </li>
                 <li>
                   <span class="rows__k">mono</span>
@@ -590,7 +590,7 @@ paru -S steam-manifest-downloader</code></pre>
               <p>Chunks that already match on disk are verified and skipped, so a restarted download picks up where it left off instead of starting over. While it downloads, the native engine also writes a small checkpoint per depot, <code>.smd-depot-&lt;id&gt;.resume.json</code> in the game folder, that records up to which chunk everything is finished. It is deleted once the depot is complete.</p>
               <div class="note">
                 <p class="note__tag">Engines</p>
-                <p>This is the <strong>native engine</strong> and it is the default. If you switch <strong>Settings, Download engine</strong> back to DepotDownloaderMod, SMD instead collects the manifests and hands them to the embedded DDM binary, which requires the .NET runtime on Windows.</p>
+                <p>This is the <strong>native engine</strong> and it is the default. If you select DepotDownloaderMod in a build that includes it, SMD instead collects the manifests and hands them to the embedded DDM binary, which requires the .NET runtime on Windows.</p>
               </div>
               <p>You will see real time progress tracking with:</p>
               <ul>
@@ -932,7 +932,7 @@ setManifestid(1392863, "4398981003384795747", 13789896785)</code></pre>
               <p>What each option does, in the order of the categories.</p>
 
               <h4 id="download-engine">Download engine <a class="alink" href="#download-engine" aria-label="Permalink to Download engine">#</a></h4>
-              <p><strong>Download directly from Steam (native, recommended)</strong> is on by default: an anonymous Steam login fetches manifests and chunks from Steam's CDN in process, with ManifestHub only as a fallback. Turn it off to force the legacy DepotDownloaderMod path, which needs the .NET runtime on Windows. The .NET warning only appears when that engine is selected.</p>
+              <p><strong>Download directly from Steam (native, recommended)</strong> is on by default: an anonymous Steam login fetches manifests and chunks from Steam's CDN in process, with ManifestHub only as a fallback. Only builds with <code>--features embedded-ddm</code> let you switch to DepotDownloaderMod, which needs the .NET runtime on Windows. The .NET warning only appears when that engine is selected.</p>
               <p><strong>Max concurrent chunks</strong> sets how many chunks the native engine downloads and decrypts at once, 8 by default and 1 to 64. Lower it if downloads make the system lag.</p>
 
               <h4 id="cancel-behaviour">Cancel behaviour <a class="alink" href="#cancel-behaviour" aria-label="Permalink to Cancel behaviour">#</a></h4>
@@ -1210,7 +1210,7 @@ smd logout                          <span class="cm"># sign out and revoke the s
               <span class="chip chip--key">four steps</span>
             </div>
             <h2 id="h-build" class="h2-paper">Building from source <a class="alink" href="#building-from-source" aria-label="Permalink to Building from source">#</a></h2>
-            <p class="lead-paper">This guide covers how to compile Steam Manifest Downloader from source. The project is written in Rust and embeds one .NET tool, DepotDownloaderMod, as an optional download engine.</p>
+            <p class="lead-paper">This guide covers how to compile Steam Manifest Downloader from source. The project is written in Rust and uses its own downloader. Windows and Linux builds can also include DepotDownloaderMod.</p>
             <nav class="qidx" aria-label="Inside Building from source">
               <p class="qidx__lab">In this section</p>
               <ul class="qidx__list">
@@ -1241,7 +1241,7 @@ smd logout                          <span class="cm"># sign out and revoke the s
               <p>Linux needs no extra development packages beyond a C compiler (<code>build-essential</code> on Debian and Ubuntu, <code>base-devel</code> on Arch).</p>
 
               <h3 id="build-ddm">Step 1: building DepotDownloaderMod, optional <a class="alink" href="#build-ddm" aria-label="Permalink to Step 1: building DepotDownloaderMod, optional">#</a></h3>
-              <p>The project embeds DepotDownloaderMod binaries at compile time. <strong>Pre-built versions are already included</strong> in the repository, so this step is only needed if you want to build them yourself.</p>
+              <p>The default builds use the Rust downloader alone. To include DepotDownloaderMod as a second engine on Linux or Windows, add <code>--features embedded-ddm</code> to the desktop or terminal build command. For example, run <code>cargo build --release --locked -p smd-gui --features embedded-ddm</code>.</p>
               <div class="note">
                 <p class="note__tag">Note</p>
                 <p>Pre-built binaries are located in <code>src-core/vendor/ddm-windows/</code>, which is framework dependent and requires the .NET runtime, and <code>src-core/vendor/ddm-linux/</code>, which is self contained and needs no runtime. You can skip this step if you do not need to modify them.</p>
@@ -1336,7 +1336,7 @@ dotnet publish -c Release -r linux-x64 --self-contained true \
 
               <h3 id="build-project-structure">Step 4: project structure, for reference <a class="alink" href="#build-project-structure" aria-label="Permalink to Step 4: project structure, for reference">#</a></h3>
               <p>The shared logic lives in <code>src-core</code>, the desktop app in <code>src-gui</code>, the translations both share in <code>locales</code>, and the terminal version in <code>src-tui</code>.</p>
-              <p>The <code>include_bytes!</code> macro in <code>src-core/src/services/embedded_tools.rs</code> embeds the DDM binaries at compile time:</p>
+              <p>With <code>--features embedded-ddm</code>, <code>src-core/src/services/embedded_tools.rs</code> embeds the binaries for the target system at compile time.</p>
               <ul class="rows">
                 <li>
                   <span class="rows__k">windows</span>
@@ -1349,7 +1349,7 @@ dotnet publish -c Release -r linux-x64 --self-contained true \
               </ul>
               <div class="note note--key">
                 <p class="note__tag">Careful</p>
-                <p>The DDM binary files <strong>must be in place before</strong> you run <code>cargo build -p smd-gui</code> or <code>cargo build -p smd-tui</code>. The Rust compiler reads them via <code>include_bytes!</code> at compile time, so if the files are missing, the build fails.</p>
+                <p>Only the optional build needs these files. You can build the standard desktop and terminal apps without either directory.</p>
               </div>
             </div>
           </div>

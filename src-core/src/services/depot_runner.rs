@@ -598,6 +598,10 @@ pub async fn kill_job(state: &AppState, job_id: &str) -> bool {
         }
     }
 
+    if !crate::services::embedded_tools::AVAILABLE || pid.is_none() {
+        return false;
+    }
+
     let mut killed = false;
 
     #[cfg(target_os = "windows")]
@@ -666,6 +670,7 @@ pub async fn get_exe_path_async() -> Result<std::path::PathBuf, String> {
             eprintln!("[DepotRunner] Using embedded DepotDownloaderMod: {:?}", path);
             return Ok(path);
         }
+        Err(e) if !crate::services::embedded_tools::AVAILABLE => return Err(e),
         Err(e) => {
             eprintln!("[DepotRunner] Embedded extraction failed: {}, trying external paths...", e);
         }

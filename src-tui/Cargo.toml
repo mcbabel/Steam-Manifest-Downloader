@@ -13,6 +13,7 @@ path = "src/main.rs"
 [features]
 default = ["default-sources"]
 default-sources = ["smd-core/default-sources"]
+embedded-ddm = ["smd-core/embedded-ddm"]
 
 [dependencies]
 smd-core = { path = "../src-core", default-features = false }

@@ -102,7 +102,7 @@
           <dd>1.5.0</dd>
         </div>
         <div class="fact">
-          <dt>Download engines</dt>
+          <dt>Supported engines</dt>
           <dd>02</dd>
         </div>
         <div class="fact">
@@ -126,7 +126,7 @@
         <li>Anonymous CDN session</li>
         <li>Manifest request codes</li>
         <li>Chunk download and decryption</li>
-        <li>.NET 9 desktop runtime</li>
+        <li>Optional .NET engine</li>
         <li>gbe_fork</li>
         <li>Steamless</li>
         <li>GitHub sources</li>
@@ -149,7 +149,7 @@
         <li>Anonymous CDN session</li>
         <li>Manifest request codes</li>
         <li>Chunk download and decryption</li>
-        <li>.NET 9 desktop runtime</li>
+        <li>Optional .NET engine</li>
         <li>gbe_fork</li>
         <li>Steamless</li>
         <li>GitHub sources</li>
@@ -203,8 +203,8 @@
 
       <div class="row">
         <div class="row__text">
-          <h3>Two download engines</h3>
-          <p>A pure Rust pipeline talks to Steam's CDN directly: anonymous login, manifest request codes, chunk download and chunk decryption, all in process, with no .NET involved. It is the default, and the app still labels it experimental. A bundled .NET engine, DepotDownloaderMod, is there when you would rather use that instead.</p>
+          <h3>Downloads in Rust</h3>
+          <p>A pure Rust pipeline talks to Steam's CDN directly: anonymous login, manifest request codes, chunk download and chunk decryption, all in process, with no .NET involved. Windows and Linux users can build from source with <code>--features embedded-ddm</code> to include DepotDownloaderMod as a second engine.</p>
           <p>The Rust pipeline keeps a small checkpoint while it downloads. Resume a cancelled download from the history and it continues where it stopped, checking only a few chunks around that point instead of re-reading the whole game. A full check of every file is one click away when you want it.</p>
         </div>
         <div class="row__media">
@@ -218,9 +218,9 @@
               <li><span>dotnet</span><span class="ok">not required</span></li>
               <li><span>resume</span><span class="ok">continues from a checkpoint</span></li>
             </ul>
-            <div class="panel__bar panel__bar--mid"><span>engine</span><span>bundled dotnet</span></div>
+            <div class="panel__bar panel__bar--mid"><span>engine</span><span>optional dotnet</span></div>
             <ul class="readout">
-              <li><span>bundled</span><span class="ok">yes</span></li>
+              <li><span>build feature</span><span>embedded-ddm</span></li>
               <li><span>dotnet</span><span>.NET 9 desktop runtime</span></li>
             </ul>
           </div>
@@ -405,7 +405,7 @@
         <li class="step">
           <span class="step__idx" aria-hidden="true">03</span>
           <h3>Download</h3>
-          <p>Run the pure Rust CDN pipeline or the bundled .NET engine. Contents are written to the folder you pick, after a check that they fit on the disk. A depot that fails is retried, and one bad depot no longer stops the rest. A cancelled run continues from where it stopped. A speed limit and a shutdown after the download are optional.</p>
+          <p>The app downloads the selected depots directly from Steam. Contents are written to the folder you pick, after a check that they fit on the disk. A depot that fails is retried, and one bad depot no longer stops the rest. A cancelled run continues from where it stopped. A speed limit and a shutdown after the download are optional.</p>
         </li>
         <li class="step">
           <span class="step__idx" aria-hidden="true">04</span>
@@ -778,7 +778,7 @@
           <details class="qa">
             <summary><span>Do I need .NET installed?</span></summary>
             <div class="qa__body">
-              <p>Only for the bundled .NET engine, which wants the <a href="https://dotnet.microsoft.com/en-us/download/dotnet/9.0">.NET 9 Desktop Runtime</a>. The app checks for it on first launch. The pure Rust pipeline does chunk download and decryption in process and needs nothing extra.</p>
+              <p>The standard download works without .NET. On Windows, only custom builds that use DepotDownloaderMod need the <a href="https://dotnet.microsoft.com/en-us/download/dotnet/9.0">.NET 9 Desktop Runtime</a>.</p>
             </div>
           </details>
           <details class="qa">

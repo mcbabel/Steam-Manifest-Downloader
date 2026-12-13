@@ -6,5 +6,6 @@
 !src-gui
 !locales
 !smd
+src-core/vendor/ddm-*/
 src-core/target
 src-tui/target

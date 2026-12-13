@@ -12,7 +12,7 @@
 [![Lines of Code](https://img.shields.io/endpoint?url=https%3A%2F%2Ftokei.kojix2.net%2Fbadge%2Fgithub%2FMCbabel%2FSteam-Manifest-Downloader%2Flines)](https://tokei.kojix2.net/github/MCbabel/Steam-Manifest-Downloader)
 [![Ask DeepWiki](https://img.shields.io/badge/Ask-DeepWiki-0b7285?logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZmZmIiBzdHJva2Utd2lkdGg9IjIuMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIj48cGF0aCBkPSJNMiA0aDZhNCA0IDAgMCAxIDQgNHYxM2EzIDMgMCAwIDAtMy0zSDJ6Ii8%2BPHBhdGggZD0iTTIyIDRoLTZhNCA0IDAgMCAwLTQgNHYxM2EzIDMgMCAwIDEgMy0zaDd6Ii8%2BPC9zdmc%2B)](https://deepwiki.com/MCbabel/Steam-Manifest-Downloader)
 
-Upload `.lua` / `.st` files or depot key exports (`.json`, `.csv`), or search by App ID across configurable sources (GitHub, archive.org, plain HTTPS folders, Hubcap, Ryuu). The app downloads the depots straight from Steam's CDN with its built-in Rust engine (DepotDownloaderMod stays available as an option), keeps games up to date from the history, optionally creates Steam library entries with full grid art, and can patch games with the gbe_fork emulator + Steamless DRM removal. Desktop app, terminal version and Docker image.
+Upload `.lua` / `.st` files or depot key exports (`.json`, `.csv`), or search by App ID across configurable sources (GitHub, archive.org, plain HTTPS folders, Hubcap, Ryuu). The app downloads the depots straight from Steam's CDN with its built-in Rust engine (optional builds can include DepotDownloaderMod), keeps games up to date from the history, optionally creates Steam library entries with full grid art, and can patch games with the gbe_fork emulator + Steamless DRM removal. Desktop app, terminal version and Docker image.
 
 </div>
 
@@ -48,7 +48,7 @@ Upload `.lua` / `.st` files or depot key exports (`.json`, `.csv`), or search by
 | 🔍 | **Configurable depot sources** — GitHub, archive.org, plain HTTPS, plus Hubcap and Ryuu with your own key; asked in the order you set |
 | 🏷️ | **Live depot metadata** — Windows / Linux / macOS, 32/64-bit and language tags via Steam PICS |
 | 🔑 | **Automatic depot keys** generation |
-| ⚡ | **Built-in Rust download engine** — anonymous login, manifests and chunks straight from Steam's CDN, no .NET needed; DepotDownloaderMod is still there as an option |
+| ⚡ | **Built-in Rust download engine** — anonymous login, manifests and chunks straight from Steam's CDN, no .NET needed |
 | 📊 | **Real-time progress** with per-depot speed + ETA, also on the taskbar and in the window title |
 | 📣 | **Notes and links online** — a signed file from smd.mcbabel.de brings current notes and links, plus a notice when you are offline; can be switched off |
 | 🧭 | **Like Steam mode** (optional) — picks the base game depots for your system and language, puts them into one game folder like Steam, and adds DLC on request, marked as owned for gbe_fork |
@@ -72,7 +72,7 @@ Upload `.lua` / `.st` files or depot key exports (`.json`, `.csv`), or search by
 | 🛡️ | **DRM detection & removal** via Steamless (works through `mono` on Linux) |
 | 🪝 | **Steam-API-Check Bypass** — bundled `version.dll` hijack for stubborn integrity checks |
 | 🌙 | **Dark / Light theme** + English & German localisation, including download log, error messages and `smd --help`; keyboard shortcuts `Ctrl+O` / `Ctrl+F` / `Ctrl+H` / `Ctrl+,` |
-| 🔒 | **Fully self-contained** — DepotDownloaderMod embedded |
+| 🔒 | **Optional second engine** — build with `--features embedded-ddm` on Windows or Linux to include DepotDownloaderMod |
 | 🖥️ | **Terminal version** — full mouse-driven TUI plus headless CLI for servers & Docker ([details](#%EF%B8%8F-terminal-version-tui--cli)) |
 
 ### 📌 Scope
@@ -128,7 +128,7 @@ Then walk through the 5-step pipeline:
 |---|---|
 | 1 · Upload | Drop a `.lua` / `.st` file or a depot key file, or search by App ID |
 | 2 · Select | Pick depots — each row shows OS / arch / language tags from Steam PICS — or let Like Steam mode pick them; *Add to Queue* for later |
-| 3 · Download | The built-in engine (or DepotDownloaderMod) downloads every selected depot, after checking the free disk space |
+| 3 · Download | The selected engine downloads every selected depot, after checking the free disk space |
 | 4 · Shortcuts / Steam Library | Optional — Windows shortcut or non-Steam Steam library entry with grid art |
 | 5 · Emulator | Optional — patch with gbe_fork, remove DRM via Steamless, install API-check bypass |
 
@@ -158,7 +158,7 @@ Two options on the [**Releases**](../../releases) page, neither needs admin righ
 | 📦 | `Steam.Manifest.Downloader_<version>_x64-setup.exe` | **Installer.** Installs per user and adds a Start Menu entry. Downloads the emulator tools the first time you use that step. |
 
 > [!NOTE]
-> The default built-in downloader needs no .NET runtime. Only if you switch to the DepotDownloaderMod engine in the settings, install the [.NET 9.0 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/thank-you/runtime-desktop-9.0.16-windows-x64-installer); the app tells you if it's missing.
+> The default built-in downloader needs no .NET runtime. If you built with `--features embedded-ddm` and selected DepotDownloaderMod in Settings, install the [.NET 9.0 Desktop Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/thank-you/runtime-desktop-9.0.16-windows-x64-installer).
 
 ### 🐧 Linux
 
@@ -236,12 +236,10 @@ or `Steam-Manifest-Downloader-Terminal_<version>_macos-universal.tar.gz` (beta)
 from [**Releases**](../../releases). On Arch, CachyOS and Manjaro, `paru -S steam-manifest-downloader-terminal-bin`
 installs it as `smd`.
 
-With the default download engine (the built-in native downloader) `smd` needs
-nothing else: no .NET runtime, and the Linux build is static, so it runs on any
-distro including Alpine. Only if you switch the engine to DepotDownloaderMod in
-the settings, the same requirements as the desktop app apply: the
-[.NET 9.0 Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/9.0) on
-Windows, and a glibc-based distro on Linux (not Alpine).
+The standard `smd` release uses the Rust downloader. The static Linux build
+also runs on Alpine. If you build with `--features embedded-ddm`, the optional
+DepotDownloaderMod engine requires glibc on Linux or the
+[.NET 9.0 Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/9.0) on Windows.
 
 ```bash
 chmod +x Steam-Manifest-Downloader-Terminal_*_linux-x64
@@ -385,7 +383,16 @@ Build the image yourself from source with `docker build -t smd .`.
 
 ### Step 1: Building DepotDownloaderMod (optional)
 
-The project embeds DepotDownloaderMod binaries at compile time. **Pre-built versions are already included** in the repo:
+The desktop and terminal releases use the Rust downloader alone. To enable the
+engine switch in Settings on Windows or Linux, build either app with the
+`embedded-ddm` feature. The Rust downloader stays selected by default.
+
+```bash
+cargo build --release --locked -p smd-gui --features embedded-ddm
+cargo build --release --locked -p smd-tui --features embedded-ddm
+```
+
+These commands embed the prebuilt files for the target system from the repository.
 
 - `src-core/vendor/ddm-windows/` — Windows build (framework-dependent, requires .NET runtime)
 - `src-core/vendor/ddm-linux/` — Linux build (self-contained, no runtime needed)
@@ -493,13 +500,13 @@ binary, add `--target x86_64-unknown-linux-musl` (needs `musl-tools`).
 
 ### Project Structure (for reference)
 
-The `include_bytes!` macro in `src-core/src/services/embedded_tools.rs` embeds the DDM binaries at compile time:
+With `--features embedded-ddm`, `src-core/src/services/embedded_tools.rs` reads the files for your platform at compile time.
 
 - **Windows build** reads from `src-core/vendor/ddm-windows/`
 - **Linux build** reads from `src-core/vendor/ddm-linux/`
 
 > [!IMPORTANT]
-> The DDM binary files **must be in place before** running `cargo build -p smd-gui` or `cargo build -p smd-tui`. The Rust compiler reads them via `include_bytes!` at compile time — if the files are missing, the build will fail.
+> Only the optional build needs the vendor files. Standard builds work without either directory.
 
 </details>
 
@@ -519,7 +526,7 @@ The `include_bytes!` macro in `src-core/src/services/embedded_tools.rs` embeds t
 | **Backend** | Rust, reqwest, tokio, serde |
 | **Desktop UI** | Native Rust: egui / eframe for the window and drawing, taffy for the layout. The look comes from one stylesheet that the app reads itself, no web view |
 | **Terminal UI** | ratatui, crossterm, clap |
-| **Downloader** | Built-in Rust engine (steam-vent), DepotDownloaderMod (.NET 9) as an option |
+| **Downloader** | Built-in Rust engine (steam-vent), DepotDownloaderMod via `--features embedded-ddm` |
 | **Emulator** | gbe_fork (downloaded on demand from GitHub releases, bundled in the Windows standalone ZIP, the cached release is used when GitHub is unreachable) |
 | **DRM tooling** | Steamless v3.1.0.5 (CC-BY-NC-ND), Steam-API-Check-Bypass |
 

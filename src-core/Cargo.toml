@@ -9,6 +9,7 @@ publish = false
 [features]
 default = ["default-sources"]
 default-sources = []
+embedded-ddm = []
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

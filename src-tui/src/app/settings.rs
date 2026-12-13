@@ -1,7 +1,7 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
-use smd_core::services::depot_select;
+use smd_core::services::{depot_select, embedded_tools};
 use smd_core::services::settings::{self as settings_service, TelemetryConsent};
 
 use super::action::{Action, BrowsePurpose, InputId, ListId, ScrollTarget, SettingToggle};
@@ -151,7 +151,7 @@ impl App {
                     SettingToggle::AutoUpdate => d.auto_update = !d.auto_update,
                     SettingToggle::NativeDownloader => {
                         d.use_native_downloader = !d.use_native_downloader
-                            || !smd_core::services::embedded_tools::AVAILABLE
+                            || !embedded_tools::AVAILABLE
                     }
                     SettingToggle::CancelKeepFiles => d.cancel_keep_files = !d.cancel_keep_files,
                     SettingToggle::AutoSelectDepots => {
@@ -746,20 +746,23 @@ impl App {
         hint(&mut sv.buf, r, &ht);
         sv.gap(1);
         let d = self.set.draft.clone();
-        self.toggle_row(
-            sv,
-            ctx,
-            w,
-            d.use_native_downloader,
-            &t("settings.nativeDownloaderToggle"),
-            &t(if smd_core::services::embedded_tools::AVAILABLE {
-                "settings.nativeDownloaderHint"
-            } else {
-                "settings.nativeDownloaderOnly"
-            }),
-            Fid::new("settings.native"),
-            Action::SettingsToggle(SettingToggle::NativeDownloader),
-        );
+        if embedded_tools::AVAILABLE {
+            self.toggle_row(
+                sv,
+                ctx,
+                w,
+                d.use_native_downloader,
+                &t("settings.nativeDownloaderToggle"),
+                &t("settings.nativeDownloaderHint"),
+                Fid::new("settings.native"),
+                Action::SettingsToggle(SettingToggle::NativeDownloader),
+            );
+        } else {
+            let text = t("settings.nativeDownloaderOnly");
+            let r = sv.next(widgets::wrap_height(&text, w));
+            hint(&mut sv.buf, r, &text);
+            sv.gap(1);
+        }
         self.toggle_row(
             sv,
             ctx,
@@ -827,6 +830,9 @@ impl App {
             ),
         ];
         for (idx, label, hint_key, ph) in fields {
+            if idx == SETTING_DD_ARGS && !embedded_tools::AVAILABLE {
+                continue;
+            }
             let placeholder = match ph.strip_prefix('@') {
                 Some(k) => t(k),
                 None => ph.to_string(),
