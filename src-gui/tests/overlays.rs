@@ -1,0 +1,203 @@
+use std::sync::Arc;
+
+use egui::{pos2, vec2, Context, FullOutput, RawInput, Rect, Shape};
+use serde_json::{json, Value};
+use smd_gui::app::{logic, App, Boot};
+use smd_gui::backend::{Backend, BoxFuture, Events, Reply};
+use smd_gui::platform::Native;
+use smd_gui::store::LocalStore;
+
+struct Offline;
+
+impl Backend for Offline {
+    fn invoke(&self, _: &str, _: Value) -> BoxFuture<Reply> {
+        Box::pin(std::future::pending())
+    }
+}
+
+fn app(ctx: &Context) -> App {
+    let runtime = tokio::runtime::Handle::current();
+    App::new(
+        ctx,
+        Boot {
+            backend: Arc::new(Offline),
+            events: Events::channel().1,
+            settings: json!({"language":"de", "telemetry_consent":"declined"}),
+            store: LocalStore::memory(),
+            system_locale: "de".into(),
+            platform: Arc::new(Native::new(None, runtime.clone())),
+            runtime,
+        },
+    )
+}
+
+fn frame(ctx: &Context, app: &mut App, width: f32) -> FullOutput {
+    frame_at(ctx, app, width, 760.0)
+}
+
+fn frame_at(ctx: &Context, app: &mut App, width: f32, height: f32) -> FullOutput {
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(width, height))),
+        time: Some(ctx.cumulative_frame_nr() as f64 / 60.0),
+        ..Default::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| app.ui(ui));
+    output.textures_delta.clear();
+    output
+}
+
+#[tokio::test]
+async fn notifications_stay_centered_from_the_first_painted_frame() {
+    let ctx = Context::default();
+    let mut app = app(&ctx);
+    for _ in 0..5 {
+        frame(&ctx, &mut app, 900.0);
+    }
+    let saved = app.t("settings.saved").to_owned();
+    for (kind, label, width) in [
+        ("success", saved.as_str(), 900.0),
+        ("error", "Download failed. Please try again.", 900.0),
+        ("info", "Downloads", 1024.0),
+    ] {
+        logic::ui::show_toast(&mut app, label, kind, 4000);
+        let mut centers = Vec::new();
+        for _ in 0..5 {
+            let output = frame(&ctx, &mut app, width);
+            for shape in output.shapes {
+                if let Shape::Text(text) = shape.shape {
+                    if text.galley.text() == label {
+                        centers.push(text.pos.x + text.galley.size().x * 0.5);
+                    }
+                }
+            }
+        }
+        assert!(!centers.is_empty());
+        assert!(
+            centers.iter().all(|x| (x - width / 2.0).abs() < 1.0),
+            "{label} {centers:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn release_notes_render_color_emoji_and_keep_the_dialog_corners_clear() {
+    let ctx = Context::default();
+    let mut app = app(&ctx);
+    let notes = logic::updater::render_release_notes(
+        "## 🔄 Updates\n## ⚡ Speed\n## 🖥️ Desktop\n## 🛠️ Fixes\n## ❤️ Thanks",
+    );
+    for (id, body) in [
+        ("whats-new-modal", "whats-new-notes"),
+        ("update-modal", "update-notes"),
+    ] {
+        app.ui.set_html(body, notes.clone());
+        app.ui.show(id);
+        for _ in 0..22 {
+            frame(&ctx, &mut app, 900.0);
+        }
+        let output = frame(&ctx, &mut app, 900.0);
+        let mut colors = String::new();
+        let mut panels = Vec::new();
+        for clipped in &output.shapes {
+            match &clipped.shape {
+                Shape::Text(text) => {
+                    for glyph in text.galley.rows.iter().flat_map(|row| &row.glyphs) {
+                        if glyph.is_color {
+                            colors.push(glyph.chr);
+                        }
+                    }
+                }
+                Shape::Rect(rect)
+                    if (750.0..=761.0).contains(&rect.rect.width()) && rect.fill.is_opaque() =>
+                {
+                    panels.push(rect.corner_radius);
+                }
+                _ => {}
+            }
+        }
+        assert!(!panels.is_empty());
+        assert!(
+            panels.iter().all(|radius| radius.sw > 0 && radius.se > 0),
+            "{id} {panels:?}"
+        );
+        assert_eq!(colors, "🔄⚡🖥🛠❤");
+        app.ui.hide(id);
+    }
+}
+
+#[tokio::test]
+async fn long_notifications_fit_inside_the_window() {
+    let ctx = Context::default();
+    let mut app = app(&ctx);
+    for _ in 0..4 {
+        frame(&ctx, &mut app, 800.0);
+    }
+    let label = "A download could not be completed for the selected configuration. Check the destination and try downloading again.";
+    logic::ui::show_toast(&mut app, label, "warning", 4000);
+    let mut found = false;
+    for _ in 0..4 {
+        for clipped in frame(&ctx, &mut app, 800.0).shapes {
+            if let Shape::Text(text) = clipped.shape {
+                if text.galley.text().contains("completed for") {
+                    found = true;
+                    let rect = text.galley.rect.translate(text.pos.to_vec2());
+                    assert!(
+                        clipped.clip_rect.contains_rect(rect),
+                        "{rect:?} {:?}",
+                        clipped.clip_rect
+                    );
+                }
+            }
+        }
+    }
+    assert!(found);
+}
+
+#[tokio::test]
+async fn filtered_settings_round_both_ends_of_a_single_result() {
+    let ctx = Context::default();
+    let mut app = app(&ctx);
+    let query = app.t("settings.notificationSound").to_owned();
+    app.ui.set_value("settings-search", &query);
+    logic::settings::input(&mut app, "settings-search");
+    let row = "settings-row-5";
+    assert!(!app.ui.has_class(row, "is-filtered"));
+    assert!(app.ui.has_class(row, "is-first-visible"));
+    assert!(app.ui.has_class(row, "is-last-visible"));
+    logic::settings::key(&mut app, "settings-search", egui::Key::Escape);
+    assert!(!app.ui.has_class(row, "is-first-visible"));
+    assert!(app.ui.has_class(row, "is-last-visible"));
+    assert!(app.ui.has_class("settings-row-3", "is-first-visible"));
+}
+
+#[tokio::test]
+async fn scroll_thumb_stays_below_the_rounded_corner_on_small_windows() {
+    let ctx = Context::default();
+    let mut app = app(&ctx);
+    app.ui.show("bug-report-modal");
+    for _ in 0..22 {
+        frame_at(&ctx, &mut app, 800.0, 600.0);
+    }
+    let output = frame_at(&ctx, &mut app, 800.0, 600.0);
+    let rects: Vec<_> = output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            Shape::Rect(rect) => Some(rect),
+            _ => None,
+        })
+        .collect();
+    let panel = rects
+        .iter()
+        .find(|r| r.fill.is_opaque() && r.rect.width() == 640.0)
+        .expect("report dialog");
+    let thumb = rects
+        .iter()
+        .find(|r| {
+            r.rect.width() <= 8.0
+                && r.rect.height() > 40.0
+                && (r.rect.right() - panel.rect.right()).abs() <= 1.0
+        })
+        .expect("report scrollbar");
+    assert!(thumb.rect.top() >= panel.rect.top() + f32::from(panel.corner_radius.ne));
+}

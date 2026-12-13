@@ -1309,9 +1309,10 @@ fn scroll_bar(
     if width <= 0.0 || range <= 0.5 || viewport <= 0.0 {
         return;
     }
+    let inset = style.spacing.scroll.bar_outer_margin.clamp(0.0, (container.height() - width).max(0.0) / 2.0);
     let track = egui::Rect::from_min_max(
-        Pos2::new(container.right() - width, container.top()),
-        container.right_bottom(),
+        Pos2::new(container.right() - width, container.top() + inset),
+        Pos2::new(container.right(), container.bottom() - inset),
     );
     let length = (track.height() * viewport / content).clamp(width.min(track.height()), track.height());
     let travel = track.height() - length;

@@ -724,7 +724,7 @@ impl<'a> Dom<'a> {
             taffy_style.display = taffy::Display::Block;
         }
         let mut memory = self.memory(id).unwrap_or_else(|| Memory::new(self.cx));
-        let target = Visual::of(&style, memory.rect.size());
+        let target = Visual::of(&style);
         let visual = self.animate(id, &mut memory, target, style.max_transition());
         apply_layout_animation(&mut taffy_style, &visual);
         let content = style.content.clone().unwrap_or_default();
@@ -740,6 +740,7 @@ impl<'a> Dom<'a> {
                     Self::remember(&ctx, id, memory.clone());
                     return;
                 }
+                let rect = rect.translate(visual.translation(rect.size()));
                 let mut painter = ui.painter().clone();
                 painter.multiply_opacity(visual.opacity);
                 if style.blur > 0.0 {
@@ -748,7 +749,7 @@ impl<'a> Dom<'a> {
                     let glow_visual = Visual { background: Color32::TRANSPARENT, gradient: None, shadows: vec![shadow], ..visual.clone() };
                     paint_box(&painter, rect, &style, &glow_visual);
                 } else {
-                    paint_surface(ui, &painter, rect.translate(visual.translate), &style, &visual);
+                    paint_surface(ui, &painter, rect, &style, &visual);
                 }
                 if !content.is_empty() {
                     let mut job = LayoutJob::default();
@@ -862,7 +863,7 @@ impl<'a> Dom<'a> {
         let id = frame.id;
         let mut memory = memory.unwrap_or_else(|| Memory::new(self.cx));
         let born = memory.born;
-        let target = Visual::of(&style, memory.rect.size());
+        let target = Visual::of(&style);
         let mut visual = self.animate(id, &mut memory, target, style.max_transition());
         if let Some(animation) = &style.animation {
             let age = (self.cx.time - born) as f32;
@@ -941,7 +942,7 @@ impl<'a> Dom<'a> {
             };
         }
         frame.flow = flows;
-        let transformed = visual.translate != Vec2::ZERO || visual.scale != 1.0;
+        let transformed = visual.translate != Vec2::ZERO || visual.translate_fraction != Vec2::ZERO || visual.scale != 1.0;
         let popup = matches!(style.position, Position::Absolute | Position::Fixed) && style.z_index.is_some_and(|z| z >= 20);
         let popup_layer = egui::LayerId::new(egui::Order::Tooltip, id.with("popup"));
         let layer = if popup { popup_layer } else { self.tui.egui_ui().layer_id() };
@@ -979,7 +980,8 @@ impl<'a> Dom<'a> {
             builder = builder.stick_bottom(bottom);
         }
         if let Some(bar) = bar {
-            builder = builder.mut_egui_style(move |egui_style| bar.apply(egui_style));
+            let inset = style.radius[1].px().unwrap_or_default().max(style.radius[2].px().unwrap_or_default());
+            builder = builder.mut_egui_style(move |egui_style| bar.apply(egui_style, inset));
         }
         let out = builder.add_with_background_ui(
             |ui, container| {
@@ -1042,9 +1044,9 @@ impl<'a> Dom<'a> {
         if outline_style.outline_width > 0.0 {
             paint_outline(self.tui.egui_ui().painter(), seen_rect, &outline_style, &outline_visual);
         }
-        if let Some(start) = start {
+        if let Some(start) = start.filter(|_| seen_rect.is_finite()) {
             let pivot = seen_rect.center().to_vec2();
-            let transform = egui::emath::TSTransform::from_translation(visual.translate + pivot)
+            let transform = egui::emath::TSTransform::from_translation(visual.translation(seen_rect.size()) + pivot)
                 * egui::emath::TSTransform::from_scaling(visual.scale)
                 * egui::emath::TSTransform::from_translation(-pivot);
             ctx.graphics_mut(|g| {
@@ -1470,7 +1472,7 @@ impl<'a> Dom<'a> {
         taffy_style.flex_shrink = if style.flex_shrink == 1.0 && style.width != Len::Auto { 0.0 } else { style.flex_shrink };
         let id = frame.id;
         let mut memory = memory.unwrap_or_else(|| Memory::new(self.cx));
-        let target = Visual::of(&style, memory.rect.size());
+        let target = Visual::of(&style);
         let visual = self.animate(id, &mut memory, target, style.max_transition());
         let cx = self.cx;
         let ctx = self.tui.egui_ctx().clone();
@@ -1496,13 +1498,14 @@ impl<'a> Dom<'a> {
                     icon = icon.butt();
                 }
                 let spinning = style.animation.as_ref().filter(|a| a.infinite && a.name.contains("spin"));
+                let rect = rect.translate(visual.translation(rect.size()));
                 match spinning {
                     Some(animation) => {
                         let angle = ((time / animation.duration.max(0.01) as f64) % 1.0) as f32 * std::f32::consts::TAU;
-                        icon.paint_rotated(ui, rect.translate(visual.translate), angle);
+                        icon.paint_rotated(ui, rect, angle);
                         ui.ctx().request_repaint();
                     }
-                    None => icon.paint(ui, rect.translate(visual.translate)),
+                    None => icon.paint(ui, rect),
                 }
                 Self::remember(&ctx, id, memory.clone());
             },
@@ -1781,7 +1784,7 @@ impl<'a> Dom<'a> {
         }
         let id = frame.id;
         let mut memory = memory.unwrap_or_else(|| Memory::new(self.cx));
-        let target = Visual::of(&style, memory.rect.size());
+        let target = Visual::of(&style);
         let visual = self.animate(id, &mut memory, target, style.max_transition());
         let cx = self.cx;
         let ctx = self.tui.egui_ctx().clone();
@@ -1833,7 +1836,7 @@ impl<'a> Dom<'a> {
         let taffy_style = layout::to_taffy(&style, self.cx.env.viewport);
         let id = frame.id;
         let mut memory = memory.unwrap_or_else(|| Memory::new(self.cx));
-        let target = Visual::of(&style, memory.rect.size());
+        let target = Visual::of(&style);
         let visual = self.animate(id, &mut memory, target, style.max_transition());
         let cx = self.cx;
         let ctx = self.tui.egui_ctx().clone();
@@ -1865,11 +1868,11 @@ struct Scrollbar {
 }
 
 impl Scrollbar {
-    fn apply(&self, style: &mut egui::Style) {
+    fn apply(&self, style: &mut egui::Style, inset: f32) {
         let mut scroll = egui::style::ScrollStyle::solid();
         scroll.bar_width = self.width;
         scroll.bar_inner_margin = 0.0;
-        scroll.bar_outer_margin = 0.0;
+        scroll.bar_outer_margin = inset;
         scroll.handle_min_length = 24.0;
         scroll.fade.strength = 0.0;
         scroll.kinetic.rubber_band = false;
