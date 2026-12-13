@@ -189,22 +189,6 @@
           </div>
           <ul class="log">
             <li>
-              <span class="tag tag--chg">Changed</span>
-              <p class="log__d">The desktop app now draws its windows in Rust with egui and taffy. On first launch it imports supported preferences from the old Tauri web view, including the theme and history view.</p>
-            </li>
-            <li>
-              <span class="tag tag--chg">Changed</span>
-              <p class="log__d">Standard builds use the Rust downloader alone. Existing installations that selected DepotDownloaderMod switch to the built-in engine. To keep both engines, build the desktop or terminal app with <code>--features embedded-ddm</code> on Windows or Linux.</p>
-            </li>
-            <li>
-              <span class="tag tag--chg">Changed</span>
-              <p class="log__d">New downloads can start sooner because the native engine skips unnecessary reads from newly allocated space. It checks existing data in parallel and limits the number of chunks waiting in memory.</p>
-            </li>
-            <li>
-              <span class="tag tag--fix">Fixed</span>
-              <p class="log__d">The downloader records a chunk as complete only after the write succeeds. If a file has been shortened, cancelling and resuming again can no longer make the app trust the newly allocated space.</p>
-            </li>
-            <li>
               <span class="tag tag--add">Added</span>
               <p class="log__d">A universal macOS beta for Apple Silicon and Intel, with both the desktop app and the <code>smd</code> terminal client.</p>
             </li>
@@ -230,11 +214,39 @@
             </li>
             <li>
               <span class="tag tag--chg">Changed</span>
+              <p class="log__d">The desktop app now draws its windows in Rust with egui and taffy. On first launch it imports supported preferences from the old Tauri web view, including the theme and history view.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">Standard builds use the Rust downloader alone. Existing installations that selected DepotDownloaderMod switch to the built-in engine. To keep both engines, build the desktop or terminal app with <code>--features embedded-ddm</code> on Windows or Linux.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">New downloads can start sooner because the native engine skips unnecessary reads from newly allocated space. It checks existing data in parallel and limits the number of chunks waiting in memory.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
               <p class="log__d">Windows reads disk capacity, Steam installation paths and the Steam process list directly from the operating system.</p>
             </li>
             <li>
               <span class="tag tag--chg">Changed</span>
               <p class="log__d">The app can display signed project notices and links. Optional usage reporting has a separate consent setting.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">The desktop and terminal apps show how many selected depots lack a key. If a key is missing, use <strong>Review depots</strong> to return to your selection without starting over.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">Starting with 2.0.0, the app verifies the SHA-256 digest supplied by GitHub before installing an automatic Windows or AppImage update. If the digest is missing, the app links to the release page for a manual download.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">Updated the Windows bindings, walkdir, TLS certificate libraries, protobuf and RSA. The app now uses sevenz-rust2 to read 7-Zip archives.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">The downloader records a chunk as complete only after the write succeeds. If a file has been shortened, cancelling and resuming again can no longer make the app trust the newly allocated space.</p>
             </li>
             <li>
               <span class="tag tag--fix">Fixed</span>
@@ -245,10 +257,6 @@
               <p class="log__d">The downloader retries dropped Steam connections and reports a failed chunk without counting it as downloaded.</p>
             </li>
             <li>
-              <span class="tag tag--chg">Changed</span>
-              <p class="log__d">The desktop and terminal apps show how many selected depots lack a key. If a key is missing, use <strong>Review depots</strong> to return to your selection without starting over.</p>
-            </li>
-            <li>
               <span class="tag tag--fix">Fixed</span>
               <p class="log__d">Connection and disk errors keep their original cause. The app offers server settings for a failed server lookup and separate guidance for damaged chunks. An incomplete repair no longer reports that every file passed.</p>
             </li>
@@ -257,16 +265,8 @@
               <p class="log__d">When you resume a download, the app checks file sizes before trusting a checkpoint. If one chunk fails, the remaining tasks stop. Cancelling during a retry keeps the saved progress.</p>
             </li>
             <li>
-              <span class="tag tag--chg">Changed</span>
-              <p class="log__d">Starting with 2.0.0, the app verifies the SHA-256 digest supplied by GitHub before installing an automatic Windows or AppImage update. If the digest is missing, the app links to the release page for a manual download.</p>
-            </li>
-            <li>
               <span class="tag tag--os">Linux</span>
               <p class="log__d">The updater can replace an AppImage in place.</p>
-            </li>
-            <li>
-              <span class="tag tag--chg">Changed</span>
-              <p class="log__d">Updated the Windows bindings, walkdir, TLS certificate libraries, protobuf and RSA. The app now uses sevenz-rust2 to read 7-Zip archives.</p>
             </li>
           </ul>
         </article>
@@ -396,10 +396,6 @@
           </div>
           <ul class="log">
             <li>
-              <span class="tag tag--fix">Fixed</span>
-              <p class="log__d">ManifestHub API moved to a new host. The old <code>api.manifesthub1.filegear-sg.me</code> subdomain went dead (NXDOMAIN) and broke every ManifestHub lookup. Requests now go to <code>api.manifesthub2.filegear-sg.me</code>. <strong>Existing API keys keep working</strong>, nothing to re-enter.</p>
-            </li>
-            <li>
               <span class="tag tag--add">Added</span>
               <p class="log__d">Native Steam download engine, on by default. A pure Rust pipeline with anonymous Steam login, manifest decryption, VZ1 and zstd chunk decoding and up to 32 chunk fetches in flight straight from Steam's CDN. No .NET runtime needed. The legacy DepotDownloaderMod path is still there under <strong>Settings, Download engine</strong> if you want it.</p>
             </li>
@@ -422,6 +418,10 @@
             <li>
               <span class="tag tag--chg">Changed</span>
               <p class="log__d">Chunk downloads retry up to 8 times with exponential backoff, from 250 ms up to 15 s, rotating CDN servers between attempts. A single <code>503</code> from Steam's CDN no longer kills the whole depot.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">ManifestHub API moved to a new host. The old <code>api.manifesthub1.filegear-sg.me</code> subdomain went dead (NXDOMAIN) and broke every ManifestHub lookup. Requests now go to <code>api.manifesthub2.filegear-sg.me</code>. <strong>Existing API keys keep working</strong>, nothing to re-enter.</p>
             </li>
             <li>
               <span class="tag tag--fix">Fixed</span>
@@ -466,6 +466,10 @@
           </div>
           <ul class="log">
             <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">Removed the hardcoded <code>branches/</code> path prefix from generic and GitHub depot sources. Paste the URL that points directly at the directory containing the <code>&lt;appid&gt;/</code> folders.</p>
+            </li>
+            <li>
               <span class="tag tag--fix">Fixed</span>
               <p class="log__d">First launch flow no longer overlaps modals. The language picker, telemetry consent and the auto-update check now run in strict sequence.</p>
             </li>
@@ -480,10 +484,6 @@
             <li>
               <span class="tag tag--fix">Fixed</span>
               <p class="log__d">CI workflows: the build date is now populated when releases are triggered via <code>workflow_dispatch</code>. It was previously empty in the Debug Info panel.</p>
-            </li>
-            <li>
-              <span class="tag tag--chg">Changed</span>
-              <p class="log__d">Removed the hardcoded <code>branches/</code> path prefix from generic and GitHub depot sources. Paste the URL that points directly at the directory containing the <code>&lt;appid&gt;/</code> folders.</p>
             </li>
           </ul>
         </article>
@@ -539,6 +539,10 @@
               <p class="log__d">Light mode buttons no longer disappear on hover, a CSS specificity fix, and the hover glow is themed via shadow tokens.</p>
             </li>
             <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">Docs site dropped FontAwesome, fixed outdated marketing copy, and removed the obsolete GitHub rate limit FAQ.</p>
+            </li>
+            <li>
               <span class="tag">Removed</span>
               <p class="log__d">Hardcoded Internet Archive source, replaced by the user-configured sources list. Legacy <code>archive.org/view_archive.php</code> URLs still work, you just paste them yourself.</p>
             </li>
@@ -549,10 +553,6 @@
             <li>
               <span class="tag">Removed</span>
               <p class="log__d">Alternative sources, kernelos and printedwaste, replaced by the user-configured sources model.</p>
-            </li>
-            <li>
-              <span class="tag tag--fix">Fixed</span>
-              <p class="log__d">Docs site dropped FontAwesome, fixed outdated marketing copy, and removed the obsolete GitHub rate limit FAQ.</p>
             </li>
           </ul>
         </article>
@@ -596,16 +596,16 @@
               <p class="log__d">The "Start Over" button now returns to the depot selection screen with previous selections preserved.</p>
             </li>
             <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">Unused Rust import warning in <code>depot_runner.rs</code>.</p>
+            </li>
+            <li>
               <span class="tag">Removed</span>
               <p class="log__d">Export .bat and .sh feature removed, simplifying the UI focus onto direct downloads.</p>
             </li>
             <li>
               <span class="tag">Removed</span>
               <p class="log__d">GitHub repository search, replaced by the Internet Archive as the sole manifest source.</p>
-            </li>
-            <li>
-              <span class="tag tag--fix">Fixed</span>
-              <p class="log__d">Unused Rust import warning in <code>depot_runner.rs</code>.</p>
             </li>
           </ul>
         </article>
@@ -645,6 +645,14 @@
               <p class="log__d">Separate test workflows for Linux (Arch) and Windows builds.</p>
             </li>
             <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">GitHub Pages deployment now only triggers when documentation changes.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">Faster CI builds with cargo-binstall for the Tauri CLI installation.</p>
+            </li>
+            <li>
               <span class="tag tag--os">Linux</span>
               <p class="log__d">Custom title bar with full window dragging support on Linux.</p>
             </li>
@@ -656,14 +664,6 @@
               <span class="tag tag--os">Linux</span>
               <p class="log__d">Double-click the title bar to maximize or restore the window.</p>
             </li>
-            <li>
-              <span class="tag tag--chg">Changed</span>
-              <p class="log__d">GitHub Pages deployment now only triggers when documentation changes.</p>
-            </li>
-            <li>
-              <span class="tag tag--chg">Changed</span>
-              <p class="log__d">Faster CI builds with cargo-binstall for the Tauri CLI installation.</p>
-            </li>
           </ul>
         </article>
 
@@ -674,20 +674,20 @@
           </div>
           <ul class="log">
             <li>
-              <span class="tag tag--chg">Changed</span>
-              <p class="log__d">Complete UI redesign with a glassmorphism design language: blur effects, blue and purple gradients, transparent borders and animated hover states.</p>
-            </li>
-            <li>
-              <span class="tag tag--chg">Changed</span>
-              <p class="log__d">The Inter font is now bundled locally as .woff2, removing the Google Fonts CDN dependency for better privacy and offline support.</p>
-            </li>
-            <li>
               <span class="tag tag--add">Added</span>
               <p class="log__d">GitHub Actions CI and CD workflow for automated cross-platform builds and releases.</p>
             </li>
             <li>
               <span class="tag tag--add">Added</span>
               <p class="log__d">Two-stage Linux build pipeline: Arch Linux compilation for WebKitGTK ABI compatibility, then Ubuntu AppImage bundling.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">Complete UI redesign with a glassmorphism design language: blur effects, blue and purple gradients, transparent borders and animated hover states.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">The Inter font is now bundled locally as .woff2, removing the Google Fonts CDN dependency for better privacy and offline support.</p>
             </li>
             <li>
               <span class="tag tag--fix">Fixed</span>
