@@ -24,7 +24,7 @@ body:
     id: version
     attributes:
       label: App version
-      placeholder: "1.5.0"
+      placeholder: "2.0.0"
   - type: input
     id: os
     attributes:

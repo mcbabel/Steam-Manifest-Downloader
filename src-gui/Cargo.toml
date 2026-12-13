@@ -1,6 +1,6 @@
 [package]
 name = "smd-gui"
-version = "1.5.0"
+version = "2.0.0"
 edition = "2021"
 license = "GPL-2.0-or-later"
 description = "Steam Manifest Downloader, native desktop interface"

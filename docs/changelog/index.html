@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Changelog: Steam Manifest Downloader releases 1.0.0 to 1.5.0</title>
-<meta name="description" content="Every release of Steam Manifest Downloader from 1.0.0 to 1.5.0, with what was added, changed, fixed and removed in each one.">
+<title>Steam Manifest Downloader changelog, 1.0.0 to 2.0.0</title>
+<meta name="description" content="Changes planned for Steam Manifest Downloader 2.0.0 and release notes for versions 1.0.0 through 1.5.0.">
 <meta name="theme-color" content="#06060A">
 <link rel="canonical" href="https://smd.mcbabel.de/changelog/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Steam Manifest Downloader">
 <meta property="og:locale" content="en_US">
 <meta property="og:title" content="Changelog, Steam Manifest Downloader">
-<meta property="og:description" content="Every release of Steam Manifest Downloader from 1.0.0 to 1.5.0, with what was added, changed, fixed and removed in each one.">
+<meta property="og:description" content="Changes planned for Steam Manifest Downloader 2.0.0 and release notes for versions 1.0.0 through 1.5.0.">
 <meta property="og:url" content="https://smd.mcbabel.de/changelog/">
 <meta property="og:image" content="https://smd.mcbabel.de/og.png">
 <meta property="og:image:width" content="1200">
@@ -19,7 +19,7 @@
 <meta property="og:image:alt" content="Steam Manifest Downloader: download Steam depots from a .lua or .st manifest file or an App ID">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Changelog, Steam Manifest Downloader">
-<meta name="twitter:description" content="Every release from 1.0.0 to 1.5.0.">
+<meta name="twitter:description" content="Changes from 1.0.0 to 2.0.0, including the upcoming release.">
 <meta name="twitter:image" content="https://smd.mcbabel.de/og.png">
 <link rel="icon" href="../icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="../apple-touch-icon.png">
@@ -38,7 +38,7 @@
    "name": "Changelog",
    "url": "https://smd.mcbabel.de/changelog/",
    "inLanguage": "en",
-   "dateModified": "2026-10-09",
+   "dateModified": "2026-12-13",
    "about": {
     "@id": "https://smd.mcbabel.de/#app"
    },
@@ -75,7 +75,7 @@
     <a class="brand" href="../" aria-label="Steam Manifest Downloader, home">
       <img src="../icon.svg" alt="" width="26" height="26" decoding="async">
       <span class="brand__mark">SMD</span>
-      <span class="brand__ver">1.5.0</span>
+      <span class="brand__ver">2.0.0</span>
     </a>
     <nav class="nav" aria-label="Site">
       <a href="../">Home</a>
@@ -125,17 +125,18 @@
     </div>
 
     <div class="wrap">
-      <p class="kicker hero__kicker"><span class="kicker__idx">00</span> Version history, 1.0.0 to 1.5.0</p>
+      <p class="kicker hero__kicker"><span class="kicker__idx">00</span> Version history, 1.0.0 to 2.0.0</p>
 
       <h1 id="h-log" class="display">
         <span class="ln ln-1">Changelog</span>
-        <span class="ln ln-2"><span class="stroke">[ 9 Releases ]</span></span>
+        <span class="ln ln-2"><span class="stroke">[ 10 Versions ]</span></span>
         <span class="ln ln-3">every change, newest first</span>
       </h1>
 
-      <p class="lead hero__deck">What was added, changed, fixed and removed in each release, plus the Linux specific entries. Dates are release dates. Entries that came from someone's report, idea or pull request name them.</p>
+      <p class="lead hero__deck">Version 2.0.0 is in development. See what changes when you upgrade from 1.5.0, or jump to an earlier release.</p>
 
-      <nav class="hero__cta" aria-label="Jump to a release">
+      <nav class="hero__cta" aria-label="Jump to a version">
+        <a class="btn btn--ghost btn--sm" href="#v200">2.0.0</a>
         <a class="btn btn--ghost btn--sm" href="#v150">1.5.0</a>
         <a class="btn btn--ghost btn--sm" href="#v143">1.4.3</a>
         <a class="btn btn--ghost btn--sm" href="#v142">1.4.2</a>
@@ -149,12 +150,12 @@
 
       <dl class="facts frame">
         <div class="fact">
-          <dt>Current release</dt>
-          <dd>1.5.0</dd>
+          <dt>Development version</dt>
+          <dd>2.0.0</dd>
         </div>
         <div class="fact">
-          <dt>Releases listed</dt>
-          <dd>09</dd>
+          <dt>Versions listed</dt>
+          <dd>10</dd>
         </div>
         <div class="fact">
           <dt>First release</dt>
@@ -175,10 +176,75 @@
         <span class="rail__rule" aria-hidden="true"></span>
         <span class="chip">newest first</span>
       </div>
-      <h2 id="h-rel" class="display-2">Every release</h2>
-      <p class="lead">Each card is one release. The label on each line says whether the entry was added, changed, fixed or removed, or whether it applies to Linux.</p>
+      <h2 id="h-rel" class="display-2">Version history</h2>
+      <p class="lead">The newest entry covers the development build. Dates below it show when each stable version shipped.</p>
 
       <div class="relist">
+
+        <article class="rel frame" id="v200">
+          <div class="rel__head">
+            <h3 class="rel__ver">v2.0.0</h3>
+            <p class="rel__date">Unreleased</p>
+          </div>
+          <ul class="log">
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">The desktop app now draws its windows in Rust with egui and taffy. On first launch it imports supported preferences from the old Tauri web view, including the theme and history view.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">Standard builds use the Rust downloader alone. Existing installations that selected DepotDownloaderMod switch to the built-in engine. To keep both engines, build the desktop or terminal app with <code>--features embedded-ddm</code> on Windows or Linux.</p>
+            </li>
+            <li>
+              <span class="tag tag--add">Added</span>
+              <p class="log__d">A universal macOS beta for Apple Silicon and Intel, with both the desktop app and the <code>smd</code> terminal client.</p>
+            </li>
+            <li>
+              <span class="tag tag--add">Added</span>
+              <p class="log__d">Sign in with a QR code in Settings or with <code>smd login</code>. Choose a beta branch or playtest that your Steam account can access. The app remembers the selected branch for updates.</p>
+            </li>
+            <li>
+              <span class="tag tag--add">Added</span>
+              <p class="log__d">Select depots for several platforms at once and refresh all selected manifest IDs together. <span class="log__by">Requested by <a href="https://github.com/SaifRushdHadad">@SaifRushdHadad</a> in <a href="https://github.com/MCbabel/Steam-Manifest-Downloader/issues/82">#82</a> and <a href="https://github.com/MCbabel/Steam-Manifest-Downloader/issues/83">#83</a></span></p>
+            </li>
+            <li>
+              <span class="tag tag--add">Added</span>
+              <p class="log__d">Choose the download region or a local cache server, import depot key exports, and pick the separator used in game folder names. <span class="log__by">Requested by <a href="https://github.com/SaifRushdHadad">@SaifRushdHadad</a> in <a href="https://github.com/MCbabel/Steam-Manifest-Downloader/issues/80">#80</a></span></p>
+            </li>
+            <li>
+              <span class="tag tag--add">Added</span>
+              <p class="log__d">Search settings by name and switch between English and German without restarting. The bug report dialog can fill in the GitHub issue form.</p>
+            </li>
+            <li>
+              <span class="tag tag--add">Added</span>
+              <p class="log__d">The emulator settings now include Steam Input controller layouts, game data generation and save backups. <span class="log__by">Requested by <a href="https://github.com/NuSYiXue">@NuSYiXue</a> in <a href="https://github.com/MCbabel/Steam-Manifest-Downloader/issues/77">#77</a></span> <span class="log__by">Requested by <a href="https://github.com/Ansh2209">@Ansh2209</a> in <a href="https://github.com/MCbabel/Steam-Manifest-Downloader/issues/8">#8</a></span></p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">Windows reads disk capacity, Steam installation paths and the Steam process list directly from the operating system.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">The app can display signed project notices and links. Optional usage reporting has a separate consent setting.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">Downloads now handle older PKZIP chunks, including short chunks and entries stored without compression. <span class="log__by">Reported by <a href="https://github.com/DistrictD64">@DistrictD64</a> in <a href="https://github.com/MCbabel/Steam-Manifest-Downloader/issues/85">#85</a></span></p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">The downloader retries dropped Steam connections and reports a failed chunk without counting it as downloaded.</p>
+            </li>
+            <li>
+              <span class="tag tag--os">Linux</span>
+              <p class="log__d">The updater can replace an AppImage in place.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">Updated the Windows bindings to 0.101.0, walkdir to 3.1.0 and Rustls to 0.23.46.</p>
+            </li>
+          </ul>
+        </article>
 
         <article class="rel frame" id="v150">
           <div class="rel__head">
@@ -751,9 +817,9 @@
         <div class="rail">
           <p class="kicker"><span class="kicker__idx">02</span> Download</p>
           <span class="rail__rule" aria-hidden="true"></span>
-          <span class="chip chip--key">1.5.0</span>
+          <span class="chip chip--key">2.0.0</span>
         </div>
-        <h2 id="h-get" class="h2-close">Version 1.5.0 is on the releases page.</h2>
+        <h2 id="h-get" class="h2-close">Get the latest stable release.</h2>
         <p class="lead-paper">Windows installer and standalone ZIP, Linux AppImage, AUR packages for Arch, CachyOS and Manjaro, the terminal version and a Docker image. Source under GPL-2.0.</p>
         <div class="close__actions">
           <a class="pbtn pbtn--solid" href="https://github.com/MCbabel/Steam-Manifest-Downloader/releases/latest">Get the latest release</a>
@@ -804,7 +870,7 @@
     </div>
   </div>
   <div class="wrap foot__bar">
-    <span>Version 1.5.0</span>
+    <span>Version 2.0.0</span>
     <span>GPL-2.0</span>
     <span>Rust and Tauri v2</span>
   </div>

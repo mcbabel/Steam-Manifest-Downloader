@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Documentation: Steam Manifest Downloader</title>
-<meta name="description" content="Install, use, configure and build Steam Manifest Downloader 1.5.0 for Windows, Linux and macOS (beta). Includes terminal commands, Docker and troubleshooting.">
+<meta name="description" content="Install, use, configure and build Steam Manifest Downloader 2.0.0 for Windows, Linux and macOS (beta). Includes terminal commands, Docker and troubleshooting.">
 <meta name="theme-color" content="#06060A">
 <link rel="canonical" href="https://smd.mcbabel.de/documentation/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Steam Manifest Downloader">
 <meta property="og:locale" content="en_US">
 <meta property="og:title" content="Documentation, Steam Manifest Downloader">
-<meta property="og:description" content="Install, use, configure and build Steam Manifest Downloader 1.5.0 for Windows, Linux and macOS (beta). Includes terminal commands, Docker and troubleshooting.">
+<meta property="og:description" content="Install, use, configure and build Steam Manifest Downloader 2.0.0 for Windows, Linux and macOS (beta). Includes terminal commands, Docker and troubleshooting.">
 <meta property="og:url" content="https://smd.mcbabel.de/documentation/">
 <meta property="og:image" content="https://smd.mcbabel.de/og.png">
 <meta property="og:image:width" content="1200">
@@ -19,7 +19,7 @@
 <meta property="og:image:alt" content="Steam Manifest Downloader: download Steam depots from a .lua or .st manifest file or an App ID">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Documentation, Steam Manifest Downloader">
-<meta name="twitter:description" content="Install, use, configure and build Steam Manifest Downloader 1.5.0.">
+<meta name="twitter:description" content="Install, use, configure and build Steam Manifest Downloader 2.0.0.">
 <meta name="twitter:image" content="https://smd.mcbabel.de/og.png">
 <link rel="icon" href="../icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="../apple-touch-icon.png">
@@ -38,7 +38,7 @@
    "headline": "Steam Manifest Downloader documentation",
    "url": "https://smd.mcbabel.de/documentation/",
    "inLanguage": "en",
-   "dateModified": "2026-10-09",
+   "dateModified": "2026-12-13",
    "about": {
     "@id": "https://smd.mcbabel.de/#app"
    },
@@ -81,7 +81,7 @@
     <a class="brand" href="../" aria-label="Steam Manifest Downloader, home">
       <img src="../icon.svg" alt="" width="26" height="26" decoding="async">
       <span class="brand__mark">SMD</span>
-      <span class="brand__ver">1.5.0</span>
+      <span class="brand__ver">2.0.0</span>
     </a>
     <nav class="nav" aria-label="Site">
       <a href="../">Home</a>
@@ -125,7 +125,7 @@
     </div>
 
     <div class="wrap">
-      <p class="kicker hero__kicker"><span class="kicker__idx">00</span> Reference, version 1.5.0</p>
+      <p class="kicker hero__kicker"><span class="kicker__idx">00</span> Development reference, version 2.0.0</p>
 
       <h1 id="h-doc" class="display">
         <span class="ln ln-1">Documentation</span>
@@ -136,7 +136,7 @@
       <p class="lead hero__deck">Everything the app does, written out. Requirements and installation, the five step pipeline, updating a game, the file formats it reads, every setting, how depot sources are queried, the terminal version and Docker, how to build from source, and what to do when something breaks.</p>
 
       <div class="hero__cta">
-        <a class="btn btn--primary" href="https://github.com/MCbabel/Steam-Manifest-Downloader/releases/latest">Download 1.5.0</a>
+        <a class="btn btn--primary" href="https://github.com/MCbabel/Steam-Manifest-Downloader/releases/latest">Download stable</a>
         <a class="btn btn--ghost" href="#installation">Installation</a>
         <a class="btn btn--bare" href="#troubleshooting">Troubleshooting</a>
       </div>
@@ -1228,7 +1228,7 @@ smd logout                          <span class="cm"># sign out and revoke the s
               <h3 id="terminal-docker">Docker <a class="alink" href="#terminal-docker" aria-label="Permalink to Docker">#</a></h3>
               <p>Images are published to the GitHub Container Registry for every release and every dev build. They are built for Intel and AMD processors, <code>linux/amd64</code>, and run on Linux as well as on Windows and macOS with Docker Desktop. ARM devices such as a Raspberry Pi are not supported yet.</p>
               <ul class="rows">
-                <li><span class="rows__k">latest</span><span class="rows__v">Latest stable release, also tagged with its version, for example <code>1</code>, <code>1.5</code> and <code>1.5.0</code></span></li>
+                <li><span class="rows__k">latest</span><span class="rows__v">Stable images also have tags for the major, minor and full release version</span></li>
                 <li><span class="rows__k">dev</span><span class="rows__v">Latest dev build from the <code>dev</code> branch, also <code>&lt;version&gt;-dev</code> and <code>dev-&lt;commit&gt;</code></span></li>
               </ul>
               <div class="snip">
@@ -1556,9 +1556,9 @@ dotnet publish -c Release -r linux-x64 --self-contained true \
             <div class="rail">
               <p class="kicker"><span class="kicker__idx">10</span> Download</p>
               <span class="rail__rule" aria-hidden="true"></span>
-              <span class="chip chip--key">1.5.0</span>
+              <span class="chip chip--key">2.0.0</span>
             </div>
-            <h2 id="h-next" class="h2-close">Version 1.5.0 is on the releases page. <a class="alink" href="#next" aria-label="Permalink to Version 1.5.0 is on the releases page.">#</a></h2>
+            <h2 id="h-next" class="h2-close">Get the latest stable release. <a class="alink" href="#next" aria-label="Permalink to downloads">#</a></h2>
             <p class="lead-paper">Windows installer and standalone ZIP, Linux AppImage, AUR packages for Arch, CachyOS and Manjaro, a macOS DMG in beta, the terminal version and a Docker image. Source under GPL-2.0.</p>
             <div class="close__actions">
               <a class="pbtn pbtn--solid" href="https://github.com/MCbabel/Steam-Manifest-Downloader/releases/latest">Get the latest release</a>
@@ -1611,7 +1611,7 @@ dotnet publish -c Release -r linux-x64 --self-contained true \
     </div>
   </div>
   <div class="wrap foot__bar">
-    <span>Version 1.5.0</span>
+    <span>Version 2.0.0</span>
     <span>GPL-2.0</span>
     <span>Written in Rust</span>
   </div>
