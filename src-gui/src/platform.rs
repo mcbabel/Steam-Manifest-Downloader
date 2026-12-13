@@ -104,13 +104,13 @@ mod system {
     #[cfg(target_os = "linux")]
     fn linux_progress(percent: Option<u8>) {
         use std::collections::HashMap;
-        use zbus::zvariant::Value;
+        use zbus::Variant;
         let Ok(handle) = tokio::runtime::Handle::try_current() else { return };
         handle.spawn(async move {
             let Ok(connection) = zbus::Connection::session().await else { return };
-            let mut properties: HashMap<&str, Value<'_>> = HashMap::new();
-            properties.insert("progress", Value::from(f64::from(percent.unwrap_or(0)) / 100.0));
-            properties.insert("progress-visible", Value::from(percent.is_some()));
+            let mut properties: HashMap<&str, Variant<'_>> = HashMap::new();
+            properties.insert("progress", Variant::from(f64::from(percent.unwrap_or(0)) / 100.0));
+            properties.insert("progress-visible", Variant::from(percent.is_some()));
             let _ = connection
                 .emit_signal(None::<&str>, "/com/canonical/unity/launcherentry/smd", "com.canonical.Unity.LauncherEntry", "Update", &(format!("application://{}.desktop", super::app_id()), properties))
                 .await;
