@@ -197,6 +197,14 @@
               <p class="log__d">Standard builds use the Rust downloader alone. Existing installations that selected DepotDownloaderMod switch to the built-in engine. To keep both engines, build the desktop or terminal app with <code>--features embedded-ddm</code> on Windows or Linux.</p>
             </li>
             <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">New downloads can start sooner because the native engine skips unnecessary reads from newly allocated space. It checks existing data in parallel and limits the number of chunks waiting in memory.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">The downloader records a chunk as complete only after the write succeeds. If a file has been shortened, cancelling and resuming again can no longer make the app trust the newly allocated space.</p>
+            </li>
+            <li>
               <span class="tag tag--add">Added</span>
               <p class="log__d">A universal macOS beta for Apple Silicon and Intel, with both the desktop app and the <code>smd</code> terminal client.</p>
             </li>

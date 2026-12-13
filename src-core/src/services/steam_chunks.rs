@@ -2,15 +2,23 @@ use std::io::Cursor;
 
 use byteorder::{LittleEndian, ReadBytesExt};
 
-use crate::services::steam_manifest::{symmetric_decrypt, unzip_first_entry};
+use crate::services::steam_manifest::{symmetric_decrypt_in_place, unzip_first_entry};
 
 pub fn decode_chunk(
     encrypted: &[u8],
     depot_key: &[u8; 32],
     expected_size: u32,
 ) -> Result<Vec<u8>, String> {
-    let decrypted = symmetric_decrypt(encrypted, depot_key)?;
-    let decompressed = decompress_vz(&decrypted)?;
+    decode_chunk_in_place(&mut encrypted.to_vec(), depot_key, expected_size)
+}
+
+pub(crate) fn decode_chunk_in_place(
+    encrypted: &mut [u8],
+    depot_key: &[u8; 32],
+    expected_size: u32,
+) -> Result<Vec<u8>, String> {
+    let decrypted = symmetric_decrypt_in_place(encrypted, depot_key)?;
+    let decompressed = decompress_vz(decrypted)?;
     if decompressed.len() as u32 != expected_size {
         return Err(format!(
             "chunk size mismatch after decompress: got {}, expected {}",

@@ -112,10 +112,18 @@ fn decrypt_filename(b64: &str, depot_key: &[u8; 32]) -> Result<String, String> {
 }
 
 pub fn symmetric_decrypt(ciphertext: &[u8], key: &[u8; 32]) -> Result<Vec<u8>, String> {
+    let mut buf = ciphertext.to_vec();
+    Ok(symmetric_decrypt_in_place(&mut buf, key)?.to_vec())
+}
+
+pub(crate) fn symmetric_decrypt_in_place<'a>(
+    ciphertext: &'a mut [u8],
+    key: &[u8; 32],
+) -> Result<&'a [u8], String> {
     if ciphertext.len() < 16 {
         return Err("symmetric ciphertext too short".to_string());
     }
-    let (iv_block, body) = ciphertext.split_at(16);
+    let (iv_block, body) = ciphertext.split_at_mut(16);
     let mut iv = [0u8; 16];
     iv.copy_from_slice(iv_block);
 
@@ -125,13 +133,12 @@ pub fn symmetric_decrypt(ciphertext: &[u8], key: &[u8; 32]) -> Result<Vec<u8>, S
     ecb.decrypt_padded::<NoPadding>(&mut iv_buf)
         .map_err(|e| format!("AES-256-ECB IV decrypt failed: {}", e))?;
 
-    let mut buf = body.to_vec();
     let cbc = <Aes256CbcDec as KeyIvInit>::new_from_slices(key, &iv_buf)
         .map_err(|e| format!("AES-256-CBC init failed: {}", e))?;
     let plain = cbc
-        .decrypt_padded::<Pkcs7>(&mut buf)
+        .decrypt_padded::<Pkcs7>(body)
         .map_err(|e| format!("AES-256-CBC decrypt failed: {}", e))?;
-    Ok(plain.to_vec())
+    Ok(plain)
 }
 
 fn unzip_single_entry(zip_bytes: &[u8]) -> Result<Vec<u8>, String> {
