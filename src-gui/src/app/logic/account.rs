@@ -226,10 +226,14 @@ fn is_public_branch(name: &str) -> bool {
     name.is_empty() || name.eq_ignore_ascii_case("public")
 }
 
+pub fn uses_account(app: &App) -> bool {
+    app.state.account_mode || !is_public_branch(selected_branch(app))
+        || (signed_in(app) && app.ui.checked("use-account-toggle"))
+}
+
 pub fn account_download_fields(app: &App) -> Value {
     let branch = selected_branch(app);
-    let use_account = app.state.account_mode || !is_public_branch(branch) || (signed_in(app) && app.ui.checked("use-account-toggle"));
-    let mut fields = json!({ "useAccount": use_account });
+    let mut fields = json!({ "useAccount": uses_account(app) });
     if !is_public_branch(branch) {
         fields["branch"] = json!(branch);
         let password = app.ui.value("branch-password").trim();
@@ -315,6 +319,8 @@ fn update_branch_controls(app: &mut App) {
     if non_public || app.state.account_mode {
         app.ui.set_checked("use-account-toggle", true);
     }
+    select::update_download_button(app);
+    select::offer_steam_keys(app);
     let hint = signed && non_public;
     app.ui.set_hidden("branch-hint", !hint);
     app.ui.set_text_with(&app.i18n, "branch-hint", move |i18n| if hint { i18n.t("branch.hintBranch").to_string() } else { String::new() });
@@ -414,8 +420,13 @@ pub fn click(app: &mut App, id: &str) -> bool {
     true
 }
 
-pub fn changed(_app: &mut App, id: &str) -> bool {
-    id == "use-account-toggle"
+pub fn changed(app: &mut App, id: &str) -> bool {
+    if id != "use-account-toggle" {
+        return false;
+    }
+    select::update_download_button(app);
+    select::offer_steam_keys(app);
+    true
 }
 
 pub fn input(_app: &mut App, id: &str) -> bool {

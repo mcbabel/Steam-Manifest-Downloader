@@ -29,7 +29,7 @@ const PIPELINE_STEPS: [&str; 13] = [
 const SPEED_WINDOW_MS: u128 = 3000;
 const SPEED_MIN_WINDOW_MS: u128 = 1500;
 const ETA_DISPLAY_INTERVAL_MS: u128 = 1500;
-const ADVICE_IDS: [&str; 10] = ["no_api_key", "no_sources", "app_missing", "no_depot_key", "account_no_depot_key", "manifest_missing", "rate_limited", "network", "disk", "unknown"];
+const ADVICE_IDS: &[&str] = &["server_unavailable", "chunk_decode", "no_api_key", "no_sources", "app_missing", "no_depot_key", "account_no_depot_key", "manifest_missing", "rate_limited", "network", "disk", "unknown"];
 const TERMINAL_ELEMENTS: usize = 300;
 
 #[derive(Clone, Debug)]
@@ -71,6 +71,7 @@ pub fn init_progress_ui(app: &mut App, depots: &[Value]) {
     ui::hide_next_steps(app, "failure-advice");
     app.ui.hide("feedback-prompt");
     app.state.download_failed = false;
+    app.state.suggest_mh_key = false;
     app.ui.hide("btn-next-step");
     app.ui.show("btn-cancel");
     app.ui.set_disabled("btn-cancel", false);
@@ -273,9 +274,6 @@ fn handle_manifest_source(app: &mut App, msg: &Value) {
         let label = if i18n.has(&label_key) { i18n.t(&label_key).to_string() } else if shown_source.is_empty() { "?".to_string() } else { shown_source.clone() };
         tr!(i18n, "events.line", label = label, depot = str_of(&msg, "depotId"), text = event_text_in(i18n, &msg))
     });
-    if source == "manifesthub_unavailable" {
-        app.state.suggest_mh_key = true;
-    }
 }
 
 fn handle_output(app: &mut App, msg: &Value) {
@@ -564,7 +562,7 @@ fn handle_complete(app: &mut App, msg: &Value) {
     }
     let shown = msg.clone();
     append_terminal_text(app, if all_ok { "success" } else { "error" }, move |i18n| format!("\n{}", event_text_in(i18n, &shown)));
-    if app.state.repair_running {
+    if app.state.repair_running && all_ok {
         let repaired: f64 = results.iter().map(|r| r["downloadedBytes"].as_f64().unwrap_or(0.0)).sum();
         append_terminal_text(app, "success", move |i18n| {
             let line = if repaired > 0.0 { tr!(i18n, "progress.repairDone", size = format_bytes(repaired).unwrap_or_default()) } else { tr!(i18n, "progress.repairClean") };
@@ -717,9 +715,17 @@ fn advice_action(action: &str) -> Option<Action> {
     Some(match action {
         "enter_mh_key" => ui::action(|app| {
             select::go_back_to_select(app);
-            show_mh_key_required_hint(app);
+            show_mh_key_suggestion_hint(app);
         }),
-        "sources" | "proxy" => ui::action(|app| settings::open_settings(app, Some("sources"))),
+        "review_selection" => ui::action(|app| {
+            select::go_back_to_select(app);
+            app.ui.set_value("depotSearch", "");
+            app.ui.set_checked("showSelectedOnly", true);
+            app.ui.scroll_into_view("depot-list");
+        }),
+        "sources" => ui::action(|app| settings::open_settings(app, Some("sources"))),
+        "proxy" => ui::action(|app| settings::open_settings_at(app, Some("sources"), Some("proxy-input"))),
+        "server_settings" => ui::action(|app| settings::open_settings_at(app, Some("sources"), Some("download-server-select"))),
         "upload" => ui::action(|app| {
             reset_app(app);
             steps::switch_tab(app, "upload");
@@ -738,6 +744,7 @@ fn advice_action(action: &str) -> Option<Action> {
 
 fn show_failure_advice(app: &mut App, advice: &Value) {
     let id = str_of(advice, "id");
+    app.state.suggest_mh_key = id == "no_api_key";
     if !ADVICE_IDS.contains(&id.as_str()) {
         return;
     }
@@ -767,10 +774,6 @@ fn show_mh_hint(app: &mut App, key: &'static str) {
     app.state.mh_hint = Some(Text::new(&app.i18n, move |i18n| tr!(i18n, key)));
     app.ui.add_class("mh-apikey", "dd-path__input--error");
     app.ui.request_focus("mh-apikey");
-}
-
-pub fn show_mh_key_required_hint(app: &mut App) {
-    show_mh_hint(app, "select.manifestHubRequired");
 }
 
 pub fn hide_mh_key_required_hint(app: &mut App) {
@@ -950,6 +953,22 @@ pub fn frame(app: &mut App, ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn download_advice_has_translations_and_recovery_actions() {
+        for lang in ["en", "de"] {
+            let i18n = I18n::new(lang);
+            assert!(i18n.has("select.selectedMissingKeys"));
+            for id in ADVICE_IDS {
+                assert!(i18n.has(&format!("advice.{id}.title")));
+                assert!(i18n.has(&format!("advice.{id}.text")));
+            }
+            for action in ["review_selection", "server_settings", "retry", "proxy"] {
+                assert!(i18n.has(&format!("advice.actions.{action}")));
+                assert!(advice_action(action).is_some());
+            }
+        }
+    }
 
     #[test]
     fn reads_percent_lines_and_formats_times() {

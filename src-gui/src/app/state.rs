@@ -111,7 +111,6 @@ pub struct State {
     pub depot_fetching: HashSet<String>,
     pub depot_empty_note: HashMap<String, crate::i18n::Localized>,
     pub depot_nokey_removed: HashSet<String>,
-    pub mark_keyless: bool,
     pub steam_keys_asked: Option<String>,
     pub steam_mode: bool,
     pub auto_start_timer: Option<u64>,

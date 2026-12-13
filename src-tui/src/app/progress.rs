@@ -185,11 +185,6 @@ impl App {
                     ],
                 );
                 self.log(kind, line);
-                if source == "manifesthub_unavailable" {
-                    if let Some(p) = self.wiz.progress.as_mut() {
-                        p.suggest_mh_key = true;
-                    }
-                }
             }
             "complete" => self.on_complete(&msg),
             "error" => self.on_error(&msg),
@@ -600,7 +595,7 @@ impl App {
             .wiz
             .main_app_id()
             .is_some_and(|id| self.wiz.active_repair(&id).is_some());
-        if repairing {
+        if repairing && all_ok {
             let repaired: u64 = results
                 .iter()
                 .filter_map(|r| r.get("downloadedBytes").and_then(|v| v.as_u64()))
@@ -967,9 +962,24 @@ impl App {
                 self.dispatch(Action::Nav(Page::Settings));
                 self.dispatch(Action::SettingsTab(2));
             }
-            "proxy" => {
+            "report_bug" => self.dispatch(Action::ReportBug),
+            "review_selection" => {
+                self.wiz.step = Step::Select;
+                self.wiz.depot_filter.clear();
+                self.wiz.show_selected_only = true;
+                self.wiz.depot_cursor = 0;
+                self.wiz.depot_offset = 0;
+                self.wiz.select_scroll = 0;
+                self.focus = None;
+            }
+            "proxy" | "server_settings" => {
                 self.dispatch(Action::Nav(Page::Settings));
                 self.dispatch(Action::SettingsTab(1));
+                self.focus = Some(if action == "server_settings" {
+                    Fid::new("settings.serverNext")
+                } else {
+                    Fid::idx("settings.input", super::state::SETTING_PROXY)
+                });
             }
             "upload" => {
                 self.reset_wizard();
@@ -1134,7 +1144,7 @@ impl App {
         };
         let Some(fin) = &p.finished else { return };
         if !fin.success {
-            let suggest = p.suggest_mh_key;
+            let suggest = fin.advice.as_ref().is_some_and(|(id, _)| *id == "no_api_key");
             self.wiz.step = Step::Select;
             if suggest {
                 self.wiz.mh_hint = Some(t("select.manifestHubAfterFailure"));
@@ -1562,6 +1572,8 @@ const FEEDBACK_MIN_DOWNLOADS: usize = 3;
 fn advice_id(id: &str) -> Option<&'static str> {
     const IDS: &[&str] = &[
         "no_api_key",
+        "server_unavailable",
+        "chunk_decode",
         "no_sources",
         "app_missing",
         "no_depot_key",
@@ -1576,13 +1588,28 @@ fn advice_id(id: &str) -> Option<&'static str> {
 }
 
 fn advice_action(action: &str) -> Option<&'static str> {
-    const ACTIONS: &[&str] = &["enter_mh_key", "sources", "proxy", "upload", "retry", "back"];
+    const ACTIONS: &[&str] = &["review_selection", "report_bug", "server_settings", "enter_mh_key", "sources", "proxy", "upload", "retry", "back"];
     ACTIONS.iter().find(|a| **a == action).copied()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_actions_are_available_for_common_failures() {
+        use smd_core::services::diag;
+        for (stage, class) in [
+            ("chunk", diag::DECODE),
+            ("cdn_token", diag::DISCOVERY),
+            ("depot_key", diag::NOT_FOUND),
+            ("manifest_fetch", diag::NO_KEY),
+        ] {
+            let hint = diag::advice(stage, class);
+            assert_eq!(advice_id(hint.id), Some(hint.id));
+            assert!(hint.actions.iter().all(|name| advice_action(name).is_some()));
+        }
+    }
 
     #[test]
     fn eta_formatting() {

@@ -109,8 +109,6 @@ pub fn show_selection_step(app: &mut App) {
     let Some(data) = app.state.parsed_data.clone() else { return };
     render_denuvo_note(app, &data.main_app_id);
     app.ui.set_text("app-id-display", data.main_app_id.clone());
-    let count = data.depots.len();
-    app.ui.set_text_with(&app.i18n, "depot-count", move |i18n| tr!(i18n, "select.depotsFound", count = count));
 
     if app.state.mode != "search" || app.state.game_name.is_none() {
         fetch_game_info(app, data.main_app_id.clone());
@@ -158,7 +156,6 @@ pub fn show_selection_step(app: &mut App) {
     app.state.depot_tags.clear();
     app.state.depot_name_shown.clear();
     app.state.depot_badge_shown.clear();
-    app.state.mark_keyless = data.depots.iter().any(|depot| depot_has_key(app, depot));
     app.state.depot_order = data.depots.iter().map(|depot| depot.depot_id.clone()).collect();
 
     app.ui.set_value("depotSearch", "");
@@ -229,6 +226,7 @@ fn fetch_depot_names_from_steam(app: &mut App, app_id: String) {
             }
         }
         reorder_depot_cards(app);
+        update_download_button(app);
         if !app.ui.hidden("steam-keys-offer") {
             offer_steam_keys(app);
         }
@@ -386,11 +384,13 @@ fn key_listed(app: &App, depot: &Depot) -> bool {
     if app.state.mode != "search" {
         return false;
     }
-    app.state.search_key_vdf_keys.as_ref().is_some_and(|keys| !keys[depot.depot_id.as_str()].is_null() && keys[depot.depot_id.as_str()] != "")
+    app.state.search_key_vdf_keys.as_ref()
+        .and_then(|keys| keys[depot.depot_id.as_str()].as_str())
+        .is_some_and(|key| !key.trim().is_empty())
 }
 
 fn depot_known_key(app: &App, depot: &Depot) -> bool {
-    depot.depot_key.is_some() || key_listed(app, depot)
+    depot.depot_key.as_deref().is_some_and(|k| !k.trim().is_empty()) || key_listed(app, depot)
 }
 
 fn is_redist_depot(app: &App, depot_id: &str) -> bool {
@@ -417,7 +417,10 @@ fn hide_steam_keys_offer(app: &mut App) {
     set_steam_keys_offer(app, "", |_| String::new());
 }
 
-fn offer_steam_keys(app: &mut App) {
+pub(super) fn offer_steam_keys(app: &mut App) {
+    if account::uses_account(app) {
+        return hide_steam_keys_offer(app);
+    }
     let missing = depots_without_key(app);
     let Some(data) = app.state.parsed_data.as_ref() else { return hide_steam_keys_offer(app) };
     if missing.is_empty() || app.state.steam_keys_asked.as_deref() == Some(data.main_app_id.as_str()) {
@@ -509,7 +512,7 @@ fn look_for_steam_keys(app: &mut App) {
 }
 
 pub fn depot_has_key(app: &App, depot: &Depot) -> bool {
-    depot.depot_key.is_some() || app.state.account_mode || key_listed(app, depot)
+    account::uses_account(app) || depot_known_key(app, depot)
 }
 
 fn candidate_dlc_depots(app: &App) -> Vec<String> {
@@ -750,6 +753,21 @@ pub fn update_download_button(app: &mut App) {
     let count = app.state.selected_depots.len();
     app.ui.set_disabled("btn-download", count == 0);
     app.ui.set_disabled("btn-queue-add", count == 0);
+    if let Some(data) = &app.state.parsed_data {
+        let found = data.depots.len();
+        let missing = data.depots.iter().filter(|d| {
+            app.state.selected_depots.contains(&d.depot_id)
+                && !is_redist_depot(app, &d.depot_id)
+                && !depot_has_key(app, d)
+        }).count();
+        app.ui.set_text_with(&app.i18n, "depot-count", move |i18n| {
+            if missing > 0 {
+                tr!(i18n, "select.selectedMissingKeys", missing = missing, selected = count)
+            } else {
+                tr!(i18n, "select.depotsFound", count = found)
+            }
+        });
+    }
     let total: u64 = app
         .state
         .parsed_data
@@ -1090,7 +1108,7 @@ fn fill_depot_list(app: &mut App, dom: &mut Dom<'_>) {
         let header = format!(
             r#"<div class="depot-item__header"><span class="depot-item__depot-id">Depot {safe_id}<span class="depot-item__name">{name}</span>{size}{badge}</span><span class="depot-item__tags">{tags}</span>{skipped}</div>"#
         );
-        let nokey = if app.state.mark_keyless && !depot_has_key(app, depot) && !app.state.depot_nokey_removed.contains(&id) {
+        let nokey = if !depot_has_key(app, depot) && !app.state.depot_nokey_removed.contains(&id) {
             format!(r#" <span class="depot-tag depot-tag--nokey" title="{}">{}</span>"#, escape_html(app.i18n.t("select.noKeyHint")), escape_html(app.i18n.t("select.skipReason.no_key")))
         } else {
             String::new()

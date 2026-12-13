@@ -84,6 +84,7 @@ pub const UNAUTHORIZED: &str = "unauthorized";
 pub const RATE_LIMITED: &str = "rate_limited";
 pub const CLIENT_ERROR: &str = "http_4xx";
 pub const SERVER_ERROR: &str = "http_5xx";
+pub const DISCOVERY: &str = "server_discovery";
 pub const REDIRECT_LOOP: &str = "redirect";
 pub const DNS: &str = "dns";
 pub const CONNECT: &str = "connect";
@@ -114,13 +115,17 @@ const NETWORK_CLASSES: &[&str] = &[SERVER_ERROR, CONNECT, DNS, TIMEOUT, TLS, BOD
 pub fn advice(stage: &str, class: &str) -> Advice {
     let a = |id, actions| Advice { id, actions };
     match (stage, class) {
-        (_, NO_KEY) => a("no_api_key", &["enter_mh_key"]),
+        (_, NO_KEY) => a("no_api_key", &["review_selection", "enter_mh_key"]),
         (_, NO_SOURCES) => a("no_sources", &["sources", "upload"]),
         ("source_probe", NOT_FOUND) => a("app_missing", &["sources", "upload"]),
-        ("depot_key", NOT_FOUND) => a("no_depot_key", &["sources", "report_bug"]),
-        ("depot_key", UNAUTHORIZED) => a("account_no_depot_key", &["report_bug"]),
+        ("depot_key", NOT_FOUND | DECODE) => a("no_depot_key", &["review_selection"]),
+        ("depot_key", UNAUTHORIZED) => a("account_no_depot_key", &["review_selection"]),
+        ("chunk", DECODE) => a("chunk_decode", &["retry", "report_bug"]),
+        ("cdn_token", DISCOVERY | NOT_FOUND | TIMEOUT | SERVER_ERROR) => {
+            a("server_unavailable", &["retry", "server_settings"])
+        }
         ("manifest_code", NOT_FOUND) | ("manifest_fetch", NOT_FOUND) => {
-            a("manifest_missing", &["enter_mh_key", "sources"])
+            a("manifest_missing", &["review_selection", "sources"])
         }
         (_, RATE_LIMITED) => a("rate_limited", &["retry"]),
         ("disk", _) => a("disk", &["back"]),
@@ -173,27 +178,22 @@ pub fn classify_transport(err: &reqwest::Error) -> &'static str {
     UNKNOWN
 }
 
-fn mentions_status(text: &str, code: &str) -> bool {
-    let bytes = text.as_bytes();
-    let mut from = 0;
-    while let Some(rel) = text[from..].find(code) {
-        let start = from + rel;
-        let end = start + code.len();
-        let left_ok = start == 0 || !bytes[start - 1].is_ascii_digit();
-        let right_ok = end == bytes.len() || !bytes[end].is_ascii_digit();
-        if left_ok && right_ok {
-            return true;
-        }
-        from = end;
-    }
-    false
+fn response_code(text: &str) -> Option<u16> {
+    let detail = text.split_once("HTTP ").map(|(_, s)| s).unwrap_or(text);
+    let code = if detail.starts_with("status ") {
+        detail.split_once('(')?.1
+    } else {
+        detail.trim_start()
+    };
+    let digits = code.split(|c: char| !c.is_ascii_digit()).next()?;
+    digits.parse().ok().filter(|code| (400..600).contains(code))
 }
 
 fn rate_limited(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     lower.contains("too many requests")
         || lower.contains("error code: 1015")
-        || mentions_status(text, "429")
+        || text.split(": ").any(|part| response_code(part) == Some(429))
 }
 
 pub fn classify_pipeline_error(text: &str) -> (Stage, &'static str) {
@@ -206,6 +206,23 @@ pub fn classify_pipeline_error(text: &str) -> (Stage, &'static str) {
             Stage::Unknown
         };
         return (stage, RATE_LIMITED);
+    }
+
+    if text.starts_with("no manifest sources configured") {
+        return (Stage::SourceProbe, NO_SOURCES);
+    }
+    for (label, stage) in [
+        ("chunk CDN returned HTTP error", Stage::Chunk),
+        ("manifest CDN returned HTTP error", Stage::ManifestFetch),
+        ("ManifestHub API error for depot", Stage::ManifestFetch),
+        ("Manifest not found:", Stage::ManifestFetch),
+    ] {
+        if let Some((_, detail)) = text.split_once(label) {
+            let raw = detail.split_once(": ").map_or(detail, |(_, s)| s);
+            if let Some(code) = response_code(raw) {
+                return (stage, classify_status(code));
+            }
+        }
     }
 
     const TABLE: &[(&str, Stage, &str)] = &[
@@ -242,7 +259,9 @@ pub fn classify_pipeline_error(text: &str) -> (Stage, &'static str) {
         ("external manifest-code providers failed", Stage::ManifestCode, NOT_FOUND),
         ("Steam CDN server discovery timed out", Stage::CdnToken, TIMEOUT),
         ("GetCDNAuthToken failed", Stage::CdnToken, UNAUTHORIZED),
-        ("GetServersForSteamPipe failed", Stage::CdnToken, SERVER_ERROR),
+        ("GetServersForSteamPipe failed", Stage::CdnToken, DISCOVERY),
+        ("GetCDNAuthToken timed out", Stage::CdnToken, TIMEOUT),
+        ("GetManifestRequestCode timed out", Stage::ManifestCode, TIMEOUT),
         ("no CDN servers returned", Stage::CdnToken, NOT_FOUND),
         ("ManifestHub API request failed", Stage::ManifestFetch, CONNECT),
         ("ManifestHub API error for depot", Stage::ManifestFetch, SERVER_ERROR),
@@ -269,8 +288,12 @@ pub fn classify_pipeline_error(text: &str) -> (Stage, &'static str) {
         ("gave your account no key", Stage::DepotKey, UNAUTHORIZED),
         ("depot key", Stage::DepotKey, NOT_FOUND),
         ("has no key", Stage::DepotKey, NOT_FOUND),
+        ("missing DepotInfo / key", Stage::DepotKey, NOT_FOUND),
         ("key hex invalid", Stage::DepotKey, DECODE),
         ("key length !=", Stage::DepotKey, DECODE),
+        ("Invalid depot file path", Stage::ManifestDecode, DECODE),
+        ("Failed to write manifest", Stage::Disk, IO),
+        ("Failed to create output directory", Stage::Disk, IO),
         ("read cached manifest failed", Stage::Disk, IO),
         ("manifest from disk failed", Stage::Disk, IO),
         ("create parent dir failed", Stage::Disk, IO),
@@ -428,14 +451,14 @@ pub fn summarize(
     let outcome = Outcome::from_counts(ok, total);
 
     let mut stages: Vec<&'static str> = Vec::new();
-    let mut classes: Vec<&'static str> = Vec::new();
+    let mut reasons = Vec::new();
     let mut sources_ok: Vec<&'static str> = Vec::new();
     for d in depots {
         if let Some(s) = d.stage {
             stages.push(s.as_str());
         }
-        if let Some(c) = d.class {
-            classes.push(c);
+        if let (Some(stage), Some(class)) = (d.stage, d.class) {
+            reasons.push((stage.as_str(), class));
         }
         if d.ok {
             if let Some(s) = d.source {
@@ -444,6 +467,7 @@ pub fn summarize(
         }
     }
 
+    let dominant = mode(&reasons);
     serde_json::json!({
         "outcome": outcome.as_str(),
         "depots_total": total,
@@ -451,8 +475,8 @@ pub fn summarize(
         "depot_bucket": count_bucket(total),
         "duration_bucket": duration_bucket(elapsed_secs),
         "engine": engine,
-        "fail_stage": mode(&stages),
-        "fail_class": mode(&classes),
+        "fail_stage": dominant.map(|pair| pair.0),
+        "fail_class": dominant.map(|pair| pair.1),
         "source_ok": mode(&sources_ok),
         "fail_stages": tally(&stages),
         "sources_ok": tally(&sources_ok),
@@ -462,12 +486,12 @@ pub fn summarize(
     })
 }
 
-fn mode(items: &[&'static str]) -> Option<&'static str> {
-    let mut best: Option<(&'static str, usize)> = None;
+fn mode<T: Copy + Eq>(items: &[T]) -> Option<T> {
+    let mut best: Option<(T, usize)> = None;
     for it in items {
         let n = items.iter().filter(|o| *o == it).count();
         if best.map_or(true, |(_, bn)| n > bn) {
-            best = Some((it, n));
+            best = Some((*it, n));
         }
     }
     best.map(|(s, _)| s)
@@ -499,7 +523,7 @@ mod tests {
             (Stage::DepotKey, UNAUTHORIZED)
         );
         assert_eq!(advice("manifest_code", NOT_FOUND).id, "manifest_missing");
-        assert_eq!(advice("cdn_token", SERVER_ERROR).id, "network");
+        assert_eq!(advice("cdn_token", SERVER_ERROR).id, "server_unavailable");
         assert_eq!(advice("login", CONNECT).actions, &["retry", "proxy"]);
         assert_eq!(advice("chunk", RATE_LIMITED).id, "rate_limited");
         assert_eq!(advice("disk", IO).id, "disk");
@@ -701,6 +725,8 @@ mod tests {
         for text in [
             "chunk size mismatch after decompress: got 11429, expected 20",
             "write failed: only 4291 of 8192 bytes",
+            "depot 429 has no key",
+            "ManifestHub API error for depot 429: 503 Service Unavailable",
         ] {
             assert_ne!(
                 classify_pipeline_error(text).1,
@@ -727,6 +753,36 @@ mod tests {
         let (stage, class) = classify_pipeline_error("something nobody anticipated");
         assert_eq!(stage, Stage::Unknown);
         assert_eq!(class, UNKNOWN);
+    }
+
+    #[test]
+    fn advice_uses_an_observed_stage_and_class_together() {
+        let failures = [
+            DepotDiag::failed(Stage::ManifestFetch, NOT_FOUND),
+            DepotDiag::failed(Stage::ManifestFetch, NO_KEY),
+            DepotDiag::failed(Stage::CdnToken, TIMEOUT),
+            DepotDiag::failed(Stage::Chunk, TIMEOUT),
+            DepotDiag::failed(Stage::CdnToken, TIMEOUT),
+        ];
+        let summary = summarize(&failures, &[], 2, "native");
+        assert_eq!(summary["fail_stage"], "cdn_token");
+        assert_eq!(summary["fail_class"], TIMEOUT);
+        assert_eq!(advice_for_diag(&summary).unwrap().id, "server_unavailable");
+        assert_eq!(advice("chunk", DECODE).id, "chunk_decode");
+        assert_eq!(advice("depot_key", NOT_FOUND).actions, &["review_selection"]);
+    }
+
+    #[test]
+    fn distinguishes_missing_manifests_from_unavailable_servers() {
+        for (msg, expected) in [
+            ("manifest CDN returned HTTP error: HTTP status client error (404 Not Found)", NOT_FOUND),
+            ("ManifestHub API error for depot 481: 403 Forbidden", UNAUTHORIZED),
+            ("ManifestHub API error for depot 429: 503 Service Unavailable", SERVER_ERROR),
+            ("Manifest not found: 481_123.manifest (HTTP 502 Bad Gateway)", SERVER_ERROR),
+        ] {
+            assert_eq!(classify_pipeline_error(msg), (Stage::ManifestFetch, expected));
+        }
+        assert_eq!(classify_pipeline_error("GetServersForSteamPipe failed: no response"), (Stage::CdnToken, DISCOVERY));
     }
 
     #[test]

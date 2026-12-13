@@ -35,6 +35,10 @@ pub struct SettingsUi {
 }
 
 pub fn open_settings(app: &mut App, target: Option<&str>) {
+    open_settings_at(app, target, None);
+}
+
+pub(super) fn open_settings_at(app: &mut App, target: Option<&str>, field: Option<&'static str>) {
     account::load_account_status(app, |_| {});
     let target = target.map(str::to_string);
     let known = app.state.settings.regions.clone();
@@ -61,6 +65,10 @@ pub fn open_settings(app: &mut App, target: Option<&str>) {
             reset_settings_dirty(app);
             app.emit_event("settings_opened", Value::Null);
             app.ui.show("settings-modal");
+            if let Some(field) = field {
+                app.ui.scroll_into_view(field);
+                app.ui.request_focus(field);
+            }
         });
     });
 }

@@ -10,7 +10,7 @@ use smd_core::services::depot_select;
 use smd_core::services::steam_pics::{DepotMetadata, DepotRole};
 
 use super::action::{Action, BrowsePurpose, InputId, ListId, ScrollTarget, Step};
-use super::state::ProgressState;
+use super::state::{DepotRow, ProgressState};
 use super::{apply, hint, App, Modal};
 use crate::i18n::{self, t, tf};
 use crate::theme;
@@ -18,15 +18,21 @@ use crate::ui::widgets::{self, Btn, ButtonSpec, InputSpec, Tone};
 use crate::ui::{split_h, take_bottom, take_top, Ctx, Fid, Kind, ScrollView};
 
 impl App {
+    fn has_depot_key(&self, depot: &DepotRow) -> bool {
+        depot.depot_key.as_deref().is_some_and(|key| !key.trim().is_empty())
+            || (self.wiz.from_search && self.wiz.search_key_vdf.as_ref()
+                .and_then(|keys| keys.get(&depot.depot_id))
+                .is_some_and(|key| !key.trim().is_empty()))
+    }
+
     fn depots_without_key(&self) -> Vec<String> {
-        let key_vdf = self.wiz.search_key_vdf.as_ref().filter(|_| self.wiz.from_search);
         self.wiz
             .parsed
             .as_ref()
             .map(|p| {
                 p.depots
                     .iter()
-                    .filter(|d| d.depot_key.is_none() && !key_vdf.is_some_and(|k| k.contains_key(&d.depot_id)))
+                    .filter(|d| !self.has_depot_key(d))
                     .filter(|d| !self.wiz.depot_pics.get(&d.depot_id).is_some_and(|m| m.role == DepotRole::Redistributable))
                     .map(|d| d.depot_id.clone())
                     .collect()
@@ -108,6 +114,9 @@ impl App {
     }
 
     fn render_steam_keys_offer(&self, sv: &mut ScrollView, w: u16, ctx: &mut Ctx) {
+        if self.acct.uses_account() {
+            return;
+        }
         if let Some((tone, msg)) = &self.wiz.steam_keys_note {
             let h = widgets::status_height(msg, w);
             let r_ = sv.next(h);
@@ -245,14 +254,12 @@ impl App {
         if let Some(dlc) = self.wiz.depot_include_dlc {
             prefs.include_dlc = dlc;
         }
-        let key_vdf = self.wiz.search_key_vdf.as_ref().filter(|_| self.wiz.from_search);
-        let from_account = self.acct.from_account;
+        let from_account = self.acct.uses_account();
         let choice = depot_select::recommend_keyed(
             &meta,
             &candidates,
             |id| {
-                from_account || parsed.depots.iter().any(|d| d.depot_id == id && d.depot_key.is_some())
-                    || key_vdf.is_some_and(|k| k.contains_key(id))
+                from_account || parsed.depots.iter().any(|d| d.depot_id == id && self.has_depot_key(d))
             },
             &prefs,
         );
@@ -706,7 +713,18 @@ impl App {
         };
 
         let footer = take_bottom(&mut rest, 1);
-        let _ = take_bottom(&mut rest, 1);
+        let warning = take_bottom(&mut rest, 1);
+        if !self.acct.uses_account() {
+            let missing = parsed.depots.iter().filter(|d| {
+                self.wiz.selected.contains(&d.depot_id)
+                    && !self.has_depot_key(d)
+                    && !self.wiz.depot_pics.get(&d.depot_id).is_some_and(|m| m.role == DepotRole::Redistributable)
+            }).count();
+            if missing > 0 {
+                let text = tf("select.selectedMissingKeys", &[("missing", &missing), ("selected", &self.wiz.selected.len())]);
+                widgets::text(buf, warning, &text, theme::warning());
+            }
+        }
         let total: u64 = parsed
             .depots
             .iter()
@@ -1042,8 +1060,9 @@ impl App {
         }
         self.render_steam_keys_offer(&mut sv, w, ctx);
 
-        if let (Some(i), Some(parsed)) = (cur, self.wiz.parsed.as_mut()) {
-            let d = &mut parsed.depots[i];
+        let has_key = cur.and_then(|i| self.wiz.parsed.as_ref()?.depots.get(i))
+            .is_some_and(|depot| self.has_depot_key(depot));
+        if let Some((i, d)) = cur.and_then(|i| Some((i, self.wiz.parsed.as_mut()?.depots.get_mut(i)?))) {
             let pics = self.wiz.depot_pics.get(&d.depot_id);
             let meta = self.wiz.depot_meta.get(&d.depot_id);
             let mut title = format!("Depot {}", d.depot_id);
@@ -1065,8 +1084,8 @@ impl App {
                     theme::dim(),
                 ));
             }
-            if d.depot_key.is_none()
-                && !self.acct.from_account
+            if !has_key
+                && !self.acct.uses_account()
                 && !pics.is_some_and(|p| p.role == DepotRole::Redistributable)
             {
                 info.push(Span::styled(

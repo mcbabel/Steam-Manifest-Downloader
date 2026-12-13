@@ -128,9 +128,10 @@
     "manifestHubPlaceholder": "Enter your ManifestHub API key…",
     "manifestHubHint": "Optional fallback if direct Steam fetch fails. Get a key at <a href=\"https://manifesthub2.filegear-sg.me/\" target=\"_blank\" class=\"link\">manifesthub2.filegear-sg.me</a>",
     "manifestHubRequired": "You set a custom manifest ID — a ManifestHub API key is required to fetch it.",
-    "manifestHubAfterFailure": "Direct Steam fetch failed for at least one depot. Paste a ManifestHub API key here and retry to use it as fallback.",
+    "manifestHubAfterFailure": "The selected manifest was unavailable. Check the manifest ID first. A ManifestHub key is optional.",
     "updateNotice": "Update mode: the download goes into <strong>{path}</strong>. Only changed files are downloaded, files removed from the game are deleted and depots that are already up to date are skipped.",
     "downloadSelected": "Download Selected",
+    "selectedMissingKeys": "Missing keys for {missing} of {selected} selected depots",
     "depotsFound": "{count} depot(s) found",
     "customManifestPlaceholder": "Custom manifest ID (optional)",
     "manifestFileError": "Failed to select manifest file: {message}",
@@ -1113,7 +1114,7 @@
       "steam": "Fetching the manifest directly from the Steam CDN",
       "hubcap": "Steam direct failed ({error}). Trying the Hubcap cache.",
       "depotSource": "Steam direct failed ({error}). Falling back to a depot source.",
-      "noKey": "All sources failed ({error}). No ManifestHub API key set — add one and try again.",
+      "noKey": "Manifest unavailable ({error}). The optional ManifestHub fallback is not configured.",
       "manifestHub": "Previous sources failed ({error}). Falling back to ManifestHub.",
       "hubcapFirst": "Using the manifest from the Hubcap cache",
       "depotSourceFirst": "Loading the manifest from the depot source",
@@ -1380,8 +1381,8 @@
   },
   "advice": {
     "no_api_key": {
-      "title": "This download needs a ManifestHub key",
-      "text": "Steam no longer hands out this manifest directly. With a free ManifestHub key SMD can fetch it from there."
+      "title": "Manifest unavailable",
+      "text": "Check the selected manifest ID in step 2. The optional ManifestHub fallback has no API key configured."
     },
     "no_sources": {
       "title": "No depot source is set up",
@@ -1392,16 +1393,24 @@
       "text": "Add a source that has it, or start from a .lua or .st file for the game."
     },
     "no_depot_key": {
-      "title": "No key for some depots",
-      "text": "Your source has no decryption key for these depots, so they cannot be downloaded. Another source may have it. If you think the key should be there, report it."
+      "title": "Some depots have no usable key",
+      "text": "Review the depots marked in step 2. Check that your Steam account has access, or deselect the depots you do not need."
     },
     "account_no_depot_key": {
       "title": "Steam gave your account no key",
       "text": "Steam only hands out depot keys for depots your account may download right now. That is not the case for a playtest that has ended, a game that is not out yet or one your account does not own. The message above says what Steam answered."
     },
     "manifest_missing": {
-      "title": "The manifest could not be found",
-      "text": "Steam does not serve this manifest any more. A ManifestHub key or a source that has the .manifest file can help."
+      "title": "Manifest not found",
+      "text": "Check the depot and manifest ID in step 2. A custom ID may point to a version that is no longer available."
+    },
+    "server_unavailable": {
+      "title": "No Steam download server available",
+      "text": "Try again in a moment. If you selected a region or a local cache, switch the download server back to Automatic."
+    },
+    "chunk_decode": {
+      "title": "A downloaded block failed verification",
+      "text": "Retry the download. If the same depot fails again, report the error with the depot ID and app version."
     },
     "rate_limited": {
       "title": "Too many requests right now",
@@ -1420,6 +1429,8 @@
       "text": "The log above has the details. Reporting it helps to fix it."
     },
     "actions": {
+      "review_selection": "Review depots",
+      "server_settings": "Download server",
       "enter_mh_key": "Enter ManifestHub key",
       "sources": "Manage sources",
       "upload": "Use a .lua file",

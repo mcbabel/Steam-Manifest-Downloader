@@ -1590,6 +1590,30 @@ fn prepare_native_depot(
     Ok((depot_id_u, manifest_id_u, depot_key))
 }
 
+fn manifest_can_help(error: &str) -> bool {
+    let (stage, class) = diag::classify_pipeline_error(error);
+    !crate::services::net::is_connection_problem(error)
+        && matches!(
+            (stage, class),
+            (diag::Stage::ManifestCode | diag::Stage::ManifestFetch, diag::NOT_FOUND)
+                | (diag::Stage::ManifestDecode, diag::DECODE)
+                | (diag::Stage::SourceProbe, diag::NO_SOURCES)
+        )
+}
+
+fn retryable_depot_error(error: &str) -> bool {
+    let (stage, class) = diag::classify_pipeline_error(error);
+    if matches!(class, diag::RATE_LIMITED | diag::UNAUTHORIZED | diag::CANCELLED)
+        || matches!(stage, diag::Stage::Disk | diag::Stage::DepotKey)
+    {
+        return false;
+    }
+    crate::services::net::is_connection_problem(error)
+        || matches!((stage, class),
+            (diag::Stage::ManifestFetch, diag::SERVER_ERROR | diag::TIMEOUT)
+            | (diag::Stage::CdnToken, diag::DISCOVERY | diag::NOT_FOUND | diag::TIMEOUT))
+}
+
 async fn run_native_pipeline(
     sink: &Sink,
     state: &AppState,
@@ -1648,6 +1672,7 @@ async fn run_native_pipeline(
     let mut rewritten: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut any_success = false;
     let mut connection_failures = 0usize;
+    let max_retries = max_retries.min(10);
     for (idx, depot) in run_depots.iter().enumerate() {
         if check_cancelled(state, job_id).await {
             return Ok(results);
@@ -1790,11 +1815,15 @@ async fn run_native_pipeline(
             trust_checkpoint: trust_checkpoint && !update_mode,
         };
         let mut sources_tried: Vec<&'static str> = Vec::new();
-        let mut no_fallback_left: Option<&'static str> = None;
+        let mut no_fallback_left: Option<&'static str>;
 
         let mut attempt_no: u32 = 0;
         let attempt_outcome = loop {
+        if cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
+            return Ok(results);
+        }
         attempt_no += 1;
+        no_fallback_left = None;
         let manifest_already_on_disk = work_dir
             .join(format!("{}_{}.manifest", depot.depot_id, depot.manifest_id))
             .exists();
@@ -1862,7 +1891,7 @@ async fn run_native_pipeline(
                             resume_opts.clone(),
                         )
                         .await;
-                        let decided = r.is_ok() || matches!(diag::classify_pipeline_error(r.as_ref().err().map(String::as_str).unwrap_or("")).0, diag::Stage::Chunk);
+                        let decided = !r.as_ref().is_err_and(|error| manifest_can_help(error));
                         if decided {
                             first_result = Some(r);
                         } else if let Err(e) = r {
@@ -1905,7 +1934,7 @@ async fn run_native_pipeline(
                 }
             };
 
-            if let Some(steam_err) = steam_result.as_ref().err().cloned().filter(|_| !source_first) {
+            if let Some(steam_err) = steam_result.as_ref().err().filter(|e| !source_first && manifest_can_help(e)).cloned() {
                 let mut source_attempt: Option<Result<std::path::PathBuf, String>> = None;
 
                 if is_hubcap {
@@ -2014,20 +2043,16 @@ async fn run_native_pipeline(
                 }
             }
 
-            if let Err(ref steam_err) = steam_result {
-                let chunk_failed = matches!(diag::classify_pipeline_error(steam_err).0, diag::Stage::Chunk);
-                if chunk_failed {
-                    crate::dlog!("download", "depot {} failed at the chunks, the manifest was fine: no ManifestHub fallback", depot.depot_id);
-                }
-                let key_opt = mh_api_key.filter(|k| !k.is_empty() && !chunk_failed);
-                if key_opt.is_none() && !chunk_failed {
+            if let Some(steam_err) = steam_result.as_ref().err().filter(|e| manifest_can_help(e)) {
+                let key_opt = mh_api_key.filter(|k| !k.trim().is_empty());
+                if key_opt.is_none() {
                     emit_manifest_source(
                         sink,
                         job_id,
                         &depot.depot_id,
                         "manifesthub_unavailable",
                         &format!(
-                            "All sources failed ({}). No ManifestHub API key set — add one and retry.",
+                            "Manifest unavailable ({}). The optional ManifestHub fallback is not configured.",
                             steam_err
                         ),
                         "events.src.noKey",
@@ -2118,7 +2143,7 @@ async fn run_native_pipeline(
             steam_result
         };
         let retry = match &outcome {
-            Err(e) => attempt_no <= max_retries && crate::services::net::is_connection_problem(e),
+            Err(e) => attempt_no <= max_retries && retryable_depot_error(e),
             Ok(_) => false,
         };
         if !retry || check_cancelled(state, job_id).await {
@@ -2136,7 +2161,12 @@ async fn run_native_pipeline(
             serde_json::json!({ "depot": depot.depot_id, "attempt": attempt_no, "max": max_retries }),
         );
         emit_progress(sink, &event);
-        tokio::time::sleep(std::time::Duration::from_secs(2 * attempt_no as u64)).await;
+        for _ in 0..attempt_no * 10 {
+            if cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                return Ok(results);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
         };
         sources_tried.dedup();
 
@@ -2444,6 +2474,31 @@ mod native_depot_prepare_tests {
             manifest_id: None,
             size_bytes: None,
         }
+    }
+
+    #[test]
+    fn retries_keep_the_original_failure_instead_of_asking_for_an_api_key() {
+        for error in [
+            "GetServersForSteamPipe failed: no response",
+            "Steam CDN server discovery timed out",
+            "no CDN servers returned by Steam",
+            "Manifest not found: 481_77.manifest (HTTP 503 Service Unavailable)",
+            "manifest CDN request failed: connection reset",
+        ] {
+            assert!(retryable_depot_error(error), "{error}");
+            assert!(!manifest_can_help(error), "{error}");
+        }
+        for error in [
+            "chunk decode failed: corrupt data",
+            "write failed: disk full",
+            "depot 481 has no key",
+            "ManifestHub API error for depot 481: 429",
+            "cancelled",
+        ] {
+            assert!(!retryable_depot_error(error), "{error}");
+            assert!(!manifest_can_help(error), "{error}");
+        }
+        assert!(manifest_can_help("Manifest not found: 481_77.manifest (HTTP 404 Not Found)"));
     }
 
     #[test]

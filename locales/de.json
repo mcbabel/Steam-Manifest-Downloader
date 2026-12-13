@@ -128,9 +128,10 @@
     "manifestHubPlaceholder": "ManifestHub API-Schlüssel eingeben…",
     "manifestHubHint": "Optionaler Fallback wenn der direkte Steam-Abruf fehlschlägt. Schlüssel hier holen: <a href=\"https://manifesthub2.filegear-sg.me/\" target=\"_blank\" class=\"link\">manifesthub2.filegear-sg.me</a>",
     "manifestHubRequired": "Du hast eine eigene Manifest-ID gesetzt — dafür wird ein ManifestHub API-Schlüssel benötigt.",
-    "manifestHubAfterFailure": "Direkter Steam-Abruf ist für mindestens ein Depot fehlgeschlagen. Trag hier einen ManifestHub API-Schlüssel ein und versuch's nochmal — er wird als Fallback verwendet.",
+    "manifestHubAfterFailure": "Das gewählte Manifest war nicht verfügbar. Prüfe zuerst die Manifest-ID. Ein ManifestHub-Key ist optional.",
     "updateNotice": "Update-Modus: Der Download geht nach <strong>{path}</strong>. Es werden nur geänderte Dateien geladen, aus dem Spiel entfernte Dateien gelöscht und bereits aktuelle Depots übersprungen.",
     "downloadSelected": "Auswahl herunterladen",
+    "selectedMissingKeys": "Schlüssel fehlen bei {missing} von {selected} gewählten Depots",
     "depotsFound": "{count} Depot(s) gefunden",
     "customManifestPlaceholder": "Eigene Manifest-ID (optional)",
     "manifestFileError": "Manifest-Datei konnte nicht ausgewählt werden: {message}",
@@ -1113,7 +1114,7 @@
       "steam": "Lade das Manifest direkt vom Steam-CDN",
       "hubcap": "Steam direkt fehlgeschlagen ({error}). Versuche den Hubcap-Cache.",
       "depotSource": "Steam direkt fehlgeschlagen ({error}). Weiche auf eine Depot-Quelle aus.",
-      "noKey": "Alle Quellen fehlgeschlagen ({error}). Kein ManifestHub-API-Key gesetzt – trag einen ein und versuch es nochmal.",
+      "noKey": "Manifest nicht verfügbar ({error}). Der optionale ManifestHub-Dienst ist nicht eingerichtet.",
       "manifestHub": "Vorherige Quellen fehlgeschlagen ({error}). Weiche auf ManifestHub aus.",
       "hubcapFirst": "Nutze das Manifest aus dem Hubcap-Cache",
       "depotSourceFirst": "Lade das Manifest aus der Depot-Quelle",
@@ -1380,8 +1381,8 @@
   },
   "advice": {
     "no_api_key": {
-      "title": "Für diesen Download brauchst du einen ManifestHub-Key",
-      "text": "Steam gibt dieses Manifest nicht mehr direkt heraus. Mit einem kostenlosen ManifestHub-Key kann SMD es dort holen."
+      "title": "Manifest nicht verfügbar",
+      "text": "Prüfe die gewählte Manifest-ID in Schritt 2. Für den optionalen ManifestHub-Dienst ist kein API-Key hinterlegt."
     },
     "no_sources": {
       "title": "Keine Depot-Quelle eingerichtet",
@@ -1392,16 +1393,24 @@
       "text": "Füge eine Quelle hinzu, die es hat, oder starte mit einer .lua- oder .st-Datei für das Spiel."
     },
     "no_depot_key": {
-      "title": "Für einige Depots fehlt der Schlüssel",
-      "text": "Deine Quelle hat für diese Depots keinen Schlüssel, deshalb lassen sie sich nicht laden. Eine andere Quelle hat ihn vielleicht. Wenn der Schlüssel eigentlich da sein müsste, melde es."
+      "title": "Für einige Depots fehlt ein gültiger Schlüssel",
+      "text": "Prüfe die markierten Depots in Schritt 2. Überprüfe den Zugriff deines Steam-Kontos oder wähle nicht benötigte Depots ab."
     },
     "account_no_depot_key": {
       "title": "Steam gibt deinem Konto keinen Schlüssel",
       "text": "Steam gibt Depot-Schlüssel nur für Depots heraus, die dein Konto gerade herunterladen darf. Bei einem beendeten Playtest, einem noch nicht erschienenen Spiel oder einem Spiel, das dein Konto nicht besitzt, ist das nicht der Fall. Was Steam geantwortet hat, steht in der Meldung darüber."
     },
     "manifest_missing": {
-      "title": "Das Manifest wurde nicht gefunden",
-      "text": "Steam liefert dieses Manifest nicht mehr aus. Ein ManifestHub-Key oder eine Quelle mit der .manifest-Datei kann helfen."
+      "title": "Manifest nicht gefunden",
+      "text": "Prüfe Depot und Manifest-ID in Schritt 2. Eine eigene ID kann auf eine nicht mehr verfügbare Version verweisen."
+    },
+    "server_unavailable": {
+      "title": "Kein Steam-Downloadserver verfügbar",
+      "text": "Versuch es gleich noch einmal. Falls du eine Region oder einen lokalen Cache gewählt hast, stelle den Downloadserver auf Automatisch zurück."
+    },
+    "chunk_decode": {
+      "title": "Ein Datenblock hat die Prüfung nicht bestanden",
+      "text": "Versuch den Download erneut. Scheitert dasselbe Depot wieder, melde den Fehler mit Depot-ID und App-Version."
     },
     "rate_limited": {
       "title": "Gerade zu viele Anfragen",
@@ -1420,6 +1429,8 @@
       "text": "Im Log oben stehen die Details. Eine Fehlermeldung hilft, es zu beheben."
     },
     "actions": {
+      "review_selection": "Depots prüfen",
+      "server_settings": "Downloadserver",
       "enter_mh_key": "ManifestHub-Key eingeben",
       "sources": "Quellen verwalten",
       "upload": ".lua-Datei nehmen",
