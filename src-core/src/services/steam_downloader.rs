@@ -261,20 +261,10 @@ async fn download_chunks_from_manifest(
         "depot {} download_chunks_with_manifest: pre-creating file structure",
         depot_id
     );
-    let existing_files: std::collections::HashSet<PathBuf> = if resume.trust_checkpoint {
-        manifest
-            .payload
-            .mappings
-            .iter()
-            .filter(|m| m.flags.unwrap_or(0) & 0x40 == 0)
-            .filter_map(|m| m.filename.as_ref())
-            .map(|rel| out_dir.join(sanitise_relative_path(rel)))
-            .filter(|p| p.is_file())
-            .collect()
-    } else {
-        Default::default()
-    };
-    pre_create_files(&manifest, &out_dir).await?;
+    if cancel.load(Ordering::SeqCst) {
+        return Err("cancelled".into());
+    }
+    let existing_files = pre_create_files(&manifest, &out_dir, resume.trust_checkpoint).await?;
     let manifest_files = crate::services::install_state::manifest_files(&manifest);
 
     let total_chunks: u64 = manifest
@@ -416,7 +406,7 @@ async fn download_chunks_from_manifest(
         verified_chunks.len()
     );
 
-    let mut tasks = FuturesUnordered::new();
+    let mut tasks = tokio::task::JoinSet::new();
     let mut next_index: u64 = 0;
     for mapping in &manifest.payload.mappings {
         let Some(relative_path) = mapping.filename.clone() else {
@@ -437,7 +427,7 @@ async fn download_chunks_from_manifest(
             if trusted.get(index as usize).copied().unwrap_or(false) {
                 let file_path = file_path.clone();
                 let bytes = chunk.cb_original.unwrap_or(0) as u64;
-                tasks.push(tokio::spawn(async move {
+                tasks.spawn(async move {
                     Ok(ChunkOutcome {
                         file_path,
                         bytes_written: bytes,
@@ -445,7 +435,7 @@ async fn download_chunks_from_manifest(
                         from_cache: true,
                         pre_accounted: true,
                     })
-                }));
+                });
                 continue;
             }
             let chunk_meta = ChunkJob {
@@ -478,7 +468,7 @@ async fn download_chunks_from_manifest(
                 break;
             }
 
-            tasks.push(tokio::spawn(async move {
+            tasks.spawn(async move {
                 if cancel.load(Ordering::SeqCst) {
                     return Err("cancelled".to_string());
                 }
@@ -599,7 +589,7 @@ async fn download_chunks_from_manifest(
                     }
                 }
                 res
-            }));
+            });
         }
     }
 
@@ -612,13 +602,14 @@ async fn download_chunks_from_manifest(
     let mut files_written_unique = std::collections::HashSet::new();
     let mut bytes_written = 0u64;
     let mut downloaded_bytes = 0u64;
-    while let Some(joined) = tasks.next().await {
+    while let Some(joined) = tasks.join_next().await {
         let chunk_outcome = match joined
             .map_err(|e| format!("chunk task join failed: {}", e))
             .and_then(|r| r)
         {
             Ok(outcome) => outcome,
             Err(e) => {
+                tasks.shutdown().await;
                 tracker.lock().unwrap_or_else(|e| e.into_inner()).save();
                 return Err(e);
             }
@@ -628,6 +619,10 @@ async fn download_chunks_from_manifest(
             downloaded_bytes += chunk_outcome.bytes_written;
         }
         files_written_unique.insert(chunk_outcome.file_path);
+    }
+    if cancel.load(Ordering::SeqCst) {
+        tracker.lock().unwrap_or_else(|e| e.into_inner()).save();
+        return Err("cancelled".into());
     }
     if let Some(path) = &resume.checkpoint {
         let _ = std::fs::remove_file(path);
@@ -933,7 +928,7 @@ async fn verify_one_file(
         if cancel.load(Ordering::SeqCst) {
             return;
         }
-        if offset + len as u64 > file_len {
+        if offset.checked_add(u64::from(len)).is_none_or(|end| end > file_len) {
             continue;
         }
         if file.seek(std::io::SeekFrom::Start(offset)).await.is_err() {
@@ -1012,9 +1007,7 @@ async fn get_or_fetch_token(
             return entry.clone();
         }
     }
-    let token = fetch_cdn_auth_token(session, host, app_id, depot_id)
-        .await
-        .unwrap_or(None);
+    let token = fetch_cdn_auth_token(session, host, app_id, depot_id).await.ok()?;
     let mut guard = cache.lock().await;
     guard.entry(key).or_insert_with(|| token.clone());
     token
@@ -1179,12 +1172,22 @@ fn sanitise_relative_path(p: &str) -> String {
     p.replace('\\', "/")
 }
 
-async fn pre_create_files(manifest: &DecodedManifest, out_dir: &Path) -> Result<(), String> {
+async fn pre_create_files(
+    manifest: &DecodedManifest,
+    out_dir: &Path,
+    resuming: bool,
+) -> Result<std::collections::HashSet<PathBuf>, String> {
+    let mut existing = std::collections::HashSet::new();
     for mapping in &manifest.payload.mappings {
         let Some(rel) = mapping.filename.as_ref() else {
             continue;
         };
-        let target = out_dir.join(sanitise_relative_path(rel));
+        let rel = sanitise_relative_path(rel);
+        if rel.is_empty() && mapping.flags.unwrap_or(0) & 0x40 != 0 {
+            continue;
+        }
+        let target = crate::services::install_state::safe_join(out_dir, &rel)
+            .ok_or_else(|| "Invalid depot file path".to_string())?;
         if mapping.flags.unwrap_or(0) & 0x40 != 0 {
             fs::create_dir_all(&target)
                 .await
@@ -1203,16 +1206,18 @@ async fn pre_create_files(manifest: &DecodedManifest, out_dir: &Path) -> Result<
             .open(&target)
             .await
             .map_err(|e| format!("pre-create file failed: {}", e))?;
-        let expected = mapping.size.unwrap_or(0);
-        if expected > 0 {
-            file.set_len(expected)
-                .await
-                .map_err(|e| format!("set_len failed: {}", e))?;
+        if let Some(expected) = mapping.size {
+            if resuming && file.metadata().await.is_ok_and(|meta| meta.len() == expected) {
+                existing.insert(target);
+            } else {
+                file.set_len(expected)
+                    .await
+                    .map_err(|e| format!("set_len failed: {}", e))?;
+            }
         }
     }
-    Ok(())
+    Ok(existing)
 }
-
 
 #[cfg(test)]
 mod verify_cache_tests {
@@ -1352,6 +1357,73 @@ mod chunk_concurrency_tests {
 #[cfg(test)]
 mod checkpoint_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn only_files_with_the_original_size_can_skip_verification() {
+        use steam_vent_proto::content_manifest::{content_manifest_payload::FileMapping, ContentManifestPayload};
+        let dir = std::env::temp_dir().join(format!("smd-resume-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).await.unwrap();
+        fs::write(dir.join("intact"), b"data").await.unwrap();
+        fs::write(dir.join("short"), b"d").await.unwrap();
+        fs::write(dir.join("empty"), b"stale").await.unwrap();
+        let mut payload = ContentManifestPayload::default();
+        for (path, size) in [("intact", 4), ("short", 4), ("missing", 4), ("empty", 0)] {
+            payload.mappings.push(FileMapping {
+                filename: Some(path.into()),
+                size: Some(size),
+                ..Default::default()
+            });
+        }
+        let manifest = DecodedManifest { payload };
+        let trusted = pre_create_files(&manifest, &dir, true).await.unwrap();
+        assert_eq!(trusted, std::collections::HashSet::from([dir.join("intact")]));
+        assert_eq!(fs::read(dir.join("intact")).await.unwrap(), b"data");
+        assert_eq!(fs::metadata(dir.join("short")).await.unwrap().len(), 4);
+        assert_eq!(fs::metadata(dir.join("empty")).await.unwrap().len(), 0);
+        fs::remove_dir_all(dir).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn v150_checkpoint_resumes_an_existing_file_without_network_access() {
+        use steam_vent_proto::content_manifest::{
+            content_manifest_payload::{file_mapping::ChunkData, FileMapping},
+            ContentManifestPayload,
+        };
+        let dir = std::env::temp_dir().join(format!("smd-checkpoint-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).await.unwrap();
+        let checkpoint = dir.join(".smd-depot-481.resume.json");
+        fs::write(&checkpoint, include_bytes!("../../tests/fixtures/1.5.0/resume.json")).await.unwrap();
+        assert_eq!(load_checkpoint(&checkpoint, "777", 200), Some(150));
+        let data = (0..200u8).collect::<Vec<_>>();
+        fs::write(dir.join("data.bin"), &data).await.unwrap();
+        let mut payload = ContentManifestPayload::default();
+        payload.mappings.push(FileMapping {
+            filename: Some("data.bin".into()),
+            size: Some(200),
+            chunks: data.iter().enumerate().map(|(i, byte)| ChunkData {
+                offset: Some(i as u64),
+                cb_original: Some(1),
+                sha: Some(Sha1::digest([*byte]).to_vec()),
+                ..Default::default()
+            }).collect(),
+            ..Default::default()
+        });
+        let result = download_chunks_from_manifest(
+            Client::new(), Arc::new(SteamSession::new()), Arc::new(ServerPool::new(vec![], 1)),
+            480, 481, [0; 32], DecodedManifest { payload }, dir.clone(),
+            Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), |_| {}, 4,
+            ResumeOptions {
+                checkpoint: Some(checkpoint.clone()),
+                manifest_id: "777".into(),
+                trust_checkpoint: true,
+            },
+        ).await.unwrap();
+        assert_eq!(result.downloaded_bytes, 0);
+        assert_eq!(result.bytes_written, 200);
+        assert_eq!(fs::read(dir.join("data.bin")).await.unwrap(), data);
+        assert!(!checkpoint.exists());
+        fs::remove_dir_all(dir).await.unwrap();
+    }
 
     #[test]
     fn the_watermark_only_moves_over_a_gapless_prefix() {

@@ -89,7 +89,7 @@ pub fn stale_files(old: &[String], new: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn safe_join(root: &Path, rel: &str) -> Option<PathBuf> {
+pub(super) fn safe_join(root: &Path, rel: &str) -> Option<PathBuf> {
     let rel = Path::new(rel);
     if rel.is_absolute() {
         return None;
@@ -97,7 +97,14 @@ fn safe_join(root: &Path, rel: &str) -> Option<PathBuf> {
     let mut out = root.to_path_buf();
     for part in rel.components() {
         match part {
-            Component::Normal(p) => out.push(p),
+            Component::Normal(p) => {
+                out.push(p);
+                match std::fs::symlink_metadata(&out) {
+                    Ok(meta) if meta.is_symlink() => return None,
+                    Err(err) if err.kind() != std::io::ErrorKind::NotFound => return None,
+                    _ => {}
+                }
+            }
             Component::CurDir => {}
             _ => return None,
         }
@@ -305,6 +312,17 @@ mod tests {
         assert!(!root.join("depot/sub").exists());
         assert!(root.join("depot/keep.txt").exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_directory_is_not_a_depot_subdirectory() {
+        let root = std::env::temp_dir().join(format!("smd-link-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("game")).unwrap();
+        std::fs::create_dir_all(root.join("other")).unwrap();
+        std::os::unix::fs::symlink(root.join("other"), root.join("game/link")).unwrap();
+        assert!(safe_join(&root.join("game"), "link/data.bin").is_none());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

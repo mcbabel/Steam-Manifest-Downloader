@@ -1,0 +1,32 @@
+{
+  "download_location": "Games",
+  "dd_extra_args": [
+    "-max-downloads",
+    "8",
+    "-verify-all"
+  ],
+  "auto_update": true,
+  "max_retries": 3,
+  "notification_sound": true,
+  "download_speed_limit": "8 MB/s",
+  "native_chunk_concurrency": 8,
+  "proxy": "",
+  "telemetry_consent": "pending",
+  "installation_id": "",
+  "depot_sources": [
+    "https://example.invalid/"
+  ],
+  "language": "de",
+  "auto_seeded": true,
+  "pristine_default_sources": [],
+  "hubcap_api_key": "",
+  "use_native_downloader": false,
+  "cancel_keep_files": true,
+  "ryuu_api_key": "",
+  "auto_select_depots": false,
+  "auto_start_download": false,
+  "include_dlc": false,
+  "game_language": "german",
+  "target_platform": "",
+  "steam_path": ""
+}

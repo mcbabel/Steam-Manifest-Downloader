@@ -1,0 +1,24 @@
+[
+  {
+    "id": "next",
+    "app_id": "480",
+    "game_name": null,
+    "header_image": null,
+    "depot_count": 0,
+    "size_bytes": null,
+    "depots": null,
+    "config": {
+      "downloadDir": "Games",
+      "gameName": "Upgrade fixture",
+      "mainAppId": "480",
+      "manifestHubApiKey": "dummy-for-migration",
+      "selectedDepots": [
+        {
+          "depotId": "481",
+          "manifestId": "777"
+        }
+      ]
+    },
+    "added_at": null
+  }
+]

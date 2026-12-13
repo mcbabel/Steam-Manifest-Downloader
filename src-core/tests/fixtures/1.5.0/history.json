@@ -1,0 +1,49 @@
+{
+  "entries": [
+    {
+      "id": "resume",
+      "app_id": "480",
+      "game_name": "Upgrade fixture",
+      "header_image": null,
+      "depot_count": 1,
+      "depots_downloaded": 0,
+      "status": "cancelled_resumable",
+      "download_dir": "Game",
+      "started_at": "2026-10-10T10:00:00Z",
+      "completed_at": null,
+      "source_repo": null,
+      "depot_ids": [
+        "481"
+      ],
+      "resume_payload": {
+        "downloadDir": "Games",
+        "gameName": "Upgrade fixture",
+        "mainAppId": "480",
+        "manifestHubApiKey": "dummy-for-migration",
+        "selectedDepots": [
+          {
+            "depotId": "481",
+            "manifestId": "777"
+          }
+        ]
+      }
+    },
+    {
+      "id": "finished",
+      "app_id": "100",
+      "game_name": "Upgrade fixture",
+      "header_image": null,
+      "depot_count": 1,
+      "depots_downloaded": 0,
+      "status": "complete",
+      "download_dir": "Other",
+      "started_at": "2026-10-10T10:00:00Z",
+      "completed_at": null,
+      "source_repo": null,
+      "depot_ids": [
+        "481"
+      ],
+      "size_bytes": 1234
+    }
+  ]
+}
