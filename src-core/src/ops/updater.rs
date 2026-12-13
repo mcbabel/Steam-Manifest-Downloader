@@ -101,7 +101,12 @@ fn appimage_arch() -> &'static str {
 }
 
 pub fn pick_update_asset<'a>(package: &str, assets: &'a [serde_json::Value]) -> (&'static str, Option<&'a serde_json::Value>) {
-    let find = |pred: &dyn Fn(&str) -> bool| assets.iter().find(|a| pred(a["name"].as_str().unwrap_or("")));
+    let find = |pred: &dyn Fn(&str) -> bool| {
+        assets.iter().find(|a| {
+            pred(a["name"].as_str().unwrap_or(""))
+                && expected_sha256(a["digest"].as_str()).is_some()
+        })
+    };
     match package {
         "installer" | "exe" => match find(&|n| n.ends_with("-setup.exe")) {
             Some(a) => ("installer", Some(a)),
@@ -116,6 +121,24 @@ pub fn pick_update_asset<'a>(package: &str, assets: &'a [serde_json::Value]) -> 
         }
         _ => ("page", None),
     }
+}
+
+fn expected_sha256(digest: Option<&str>) -> Option<[u8; 32]> {
+    let mut expected = [0; 32];
+    hex::decode_to_slice(digest?.strip_prefix("sha256:")?, &mut expected).ok()?;
+    Some(expected)
+}
+
+fn verify_update_hash(digest: Option<&str>, actual: &[u8]) -> Result<(), String> {
+    match expected_sha256(digest) {
+        Some(expected) if expected == actual => Ok(()),
+        _ => Err("The downloaded update is damaged (checksum mismatch)".into()),
+    }
+}
+
+pub fn verify_installer(bytes: &[u8], digest: Option<&str>) -> Result<(), String> {
+    use sha2::Digest;
+    verify_update_hash(digest, &sha2::Sha256::digest(bytes))
 }
 
 pub fn running_appimage() -> Option<std::path::PathBuf> {
@@ -143,8 +166,8 @@ pub async fn install_appimage(
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "app.AppImage".into());
-    let tmp = dir.join(format!(".{}.update", name));
-    let mut file = tokio::fs::File::create(&tmp)
+    let tmp = dir.join(format!(".{}.{}.update", name, uuid::Uuid::new_v4()));
+    let mut file = tokio::fs::File::create_new(&tmp)
         .await
         .map_err(|e| format!("No write access next to the AppImage in {}: {}", dir.display(), e))?;
 
@@ -181,13 +204,7 @@ pub async fn install_appimage(
         if head != b"\x7fELF" {
             return Err("The downloaded update is not an AppImage".into());
         }
-        if let Some(expected) = digest.and_then(|d| d.strip_prefix("sha256:")) {
-            let actual = hex::encode(hasher.finalize());
-            if !actual.eq_ignore_ascii_case(expected.trim()) {
-                return Err("The downloaded update is damaged (checksum mismatch)".into());
-            }
-        }
-        Ok(())
+        verify_update_hash(digest, &hasher.finalize())
     }
     .await;
     drop(file);
@@ -200,7 +217,10 @@ pub async fn install_appimage(
     {
         use std::os::unix::fs::PermissionsExt;
         let mode = std::fs::metadata(&target).map(|m| m.permissions().mode()).unwrap_or(0o755) | 0o111;
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode));
+        if let Err(err) = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode)) {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return Err(format!("Failed to set AppImage permissions: {}", err));
+        }
     }
     if let Err(e) = tokio::fs::rename(&tmp, &target).await {
         let _ = tokio::fs::remove_file(&tmp).await;
@@ -352,17 +372,37 @@ mod tests {
     }
 
     #[test]
+    fn installer_requires_a_matching_sha256_digest() {
+        let digest = "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert!(verify_installer(b"abc", Some(digest)).is_ok());
+        assert!(verify_installer(b"changed", Some(digest)).is_err());
+        assert!(verify_installer(b"abc", None).is_err());
+        assert!(verify_installer(b"abc", Some("sha256:ab")).is_err());
+    }
+
+    #[test]
+    fn unverified_assets_fall_back_to_the_release_page() {
+        let assets = [
+            serde_json::json!({"name":"smd-setup.exe","browser_download_url":"https://example.org/file"}),
+            serde_json::json!({"name":"smd_amd64.AppImage","digest":"sha256:ab"}),
+        ];
+        assert_eq!(pick_update_asset("installer", &assets), ("page", None));
+        assert_eq!(pick_update_asset("appimage", &assets), ("page", None));
+    }
+
+    #[test]
     fn picks_the_asset_for_the_package() {
+        let digest = format!("sha256:{}", "ab".repeat(32));
         let assets = vec![
-            serde_json::json!({ "name": "Steam.Manifest.Downloader_1.6.0_x64-setup.exe", "browser_download_url": "https://x/setup.exe" }),
-            serde_json::json!({ "name": "Steam.Manifest.Downloader_1.6.0_amd64.AppImage", "browser_download_url": "https://x/app.AppImage", "digest": "sha256:ab" }),
+            serde_json::json!({ "name": "Steam.Manifest.Downloader_1.6.0_x64-setup.exe", "browser_download_url": "https://x/setup.exe", "digest": digest }),
+            serde_json::json!({ "name": "Steam.Manifest.Downloader_1.6.0_amd64.AppImage", "browser_download_url": "https://x/app.AppImage", "digest": digest }),
             serde_json::json!({ "name": "Steam-Manifest-Downloader_1.6.0_windows-standalone.zip" }),
         ];
         let (kind, asset) = pick_update_asset("installer", &assets);
         assert_eq!((kind, asset.unwrap()["browser_download_url"].as_str()), ("installer", Some("https://x/setup.exe")));
         if appimage_arch() == "amd64" {
             let (kind, asset) = pick_update_asset("appimage", &assets);
-            assert_eq!((kind, asset.unwrap()["digest"].as_str()), ("appimage", Some("sha256:ab")));
+            assert_eq!((kind, asset.unwrap()["digest"].as_str()), ("appimage", Some(digest.as_str())));
         }
         assert_eq!(pick_update_asset("portable", &assets).0, "page");
         assert_eq!(pick_update_asset("binary", &assets).0, "page");

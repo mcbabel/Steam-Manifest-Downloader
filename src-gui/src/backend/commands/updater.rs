@@ -30,12 +30,6 @@ pub async fn install_update(app: &Cx, installer_url: String, update_kind: Option
 
     let client = smd_core::services::net::client();
 
-    let temp_dir = std::env::temp_dir().join("SteamManifestDownloader");
-    std::fs::create_dir_all(&temp_dir)
-        .map_err(|e| format!("Failed to create temp dir: {}", e))?;
-
-    let installer_path = temp_dir.join("update-installer.exe");
-
     let response = client
         .get(&installer_url)
         .header("User-Agent", USER_AGENT)
@@ -50,16 +44,32 @@ pub async fn install_update(app: &Cx, installer_url: String, update_kind: Option
     let bytes = response.bytes().await
         .map_err(|e| format!("Failed to read download: {}", e))?;
 
-    std::fs::write(&installer_path, &bytes)
-        .map_err(|e| format!("Failed to save installer: {}", e))?;
+    smd_core::ops::updater::verify_installer(&bytes, asset_digest.as_deref())?;
 
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
+        let installer_path = std::env::temp_dir().join(format!("smd-{}-setup.exe", uuid::Uuid::new_v4()));
+        {
+            use tokio::io::AsyncWriteExt;
+            let mut file = tokio::fs::File::create_new(&installer_path).await
+                .map_err(|e| format!("Failed to create installer: {}", e))?;
+            if let Err(e) = async {
+                file.write_all(&bytes).await?;
+                file.flush().await
+            }.await {
+                drop(file);
+                let _ = tokio::fs::remove_file(&installer_path).await;
+                return Err(format!("Failed to save installer: {}", e));
+            }
+        }
         std::process::Command::new(&installer_path)
             .creation_flags(0x08000000) // CREATE_NO_WINDOW
             .spawn()
-            .map_err(|e| format!("Failed to launch installer: {}", e))?;
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&installer_path);
+                format!("Failed to launch installer: {}", e)
+            })?;
     }
 
     app.request_exit();

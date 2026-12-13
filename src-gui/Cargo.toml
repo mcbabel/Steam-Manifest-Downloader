@@ -47,6 +47,7 @@ zbus = { version = "6", default-features = false, features = ["tokio"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 rusty-leveldb = "4"
+uuid = { version = "1", features = ["v4"] }
 windows = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_Media_Audio"] }
 
 [dev-dependencies]

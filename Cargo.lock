@@ -6007,6 +6007,7 @@ dependencies = [
  "smd-core",
  "sys-locale",
  "tokio",
+ "uuid",
  "windows 0.101.0",
  "winresource",
  "zbus 6.6.0",
