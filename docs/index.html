@@ -71,6 +71,7 @@
  ]
 }
 </script>
+<script src="./download.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -144,7 +145,7 @@
       <p class="lead hero__deck">Drag in a .lua or .st file, or search by App ID. SMD resolves the depot IDs, manifest GIDs and depot keys, then writes the depot contents to a folder you pick.</p>
 
       <div class="hero__cta">
-        <a id="dl-btn" class="btn btn--primary" href="https://github.com/MCbabel/Steam-Manifest-Downloader/releases/latest">Download stable</a>
+        <a id="dl-btn" data-stable-download class="btn btn--primary" href="https://github.com/MCbabel/Steam-Manifest-Downloader/releases/latest">Download stable</a>
         <a class="btn btn--ghost" href="#install">Install commands</a>
         <a class="btn btn--bare" href="https://github.com/MCbabel/Steam-Manifest-Downloader">Read the source</a>
       </div>
@@ -927,7 +928,7 @@
         <h2 id="h-get" class="h2-close">Get the latest stable release.</h2>
         <p class="lead-paper">Windows installer and standalone ZIP, Linux AppImage, AUR packages for Arch, CachyOS and Manjaro, a macOS DMG in beta, the terminal version and a Docker image. Source under GPL-2.0.</p>
         <div class="close__actions">
-          <a class="pbtn pbtn--solid" href="https://github.com/MCbabel/Steam-Manifest-Downloader/releases/latest">Get the latest release</a>
+          <a class="pbtn pbtn--solid" data-stable-download href="https://github.com/MCbabel/Steam-Manifest-Downloader/releases/latest">Get the latest release</a>
           <a class="pbtn pbtn--line" href="./documentation/">Read the documentation</a>
         </div>
       </div>
@@ -1009,49 +1010,6 @@
       }
     });
   });
-(function () {
-  var btn = document.getElementById('dl-btn');
-  if (!btn) return;
-  var ua = navigator.userAgent || '';
-  if (/Android/i.test(ua)) return;
-  var wantExe = /Windows/i.test(ua);
-  var wantAppImage = /Linux/i.test(ua);
-  var wantDmg = /Macintosh|Mac OS X/i.test(ua) && !/iPhone|iPad/i.test(ua);
-  if (!wantExe && !wantAppImage && !wantDmg) return;
-  fetch('https://api.github.com/repos/MCbabel/Steam-Manifest-Downloader/releases/latest')
-    .then(function (res) {
-      if (!res.ok) throw new Error('release lookup failed');
-      return res.json();
-    })
-    .then(function (rel) {
-      var assets = rel.assets || [];
-      var pick = null;
-      var i;
-      if (wantExe) {
-        for (i = 0; i < assets.length; i++) {
-          if (/-setup\.exe$/i.test(assets[i].name)) { pick = assets[i]; break; }
-        }
-        if (!pick) {
-          for (i = 0; i < assets.length; i++) {
-            if (/\.exe$/i.test(assets[i].name)) { pick = assets[i]; break; }
-          }
-        }
-      } else if (wantDmg) {
-        for (i = 0; i < assets.length; i++) {
-          if (/\.dmg$/i.test(assets[i].name)) { pick = assets[i]; break; }
-        }
-      } else {
-        for (i = 0; i < assets.length; i++) {
-          if (/\.AppImage$/i.test(assets[i].name)) { pick = assets[i]; break; }
-        }
-      }
-      if (!pick || !pick.browser_download_url) return;
-      btn.href = pick.browser_download_url;
-      var tag = (rel.tag_name || '').replace(/^v/, '');
-      if (tag) btn.textContent = 'Download ' + tag;
-    })
-    .catch(function () {});
-})();
 })();
 </script>
 </body>
