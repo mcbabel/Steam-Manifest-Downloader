@@ -921,7 +921,7 @@ fn extract_tar_bz2(archive: &Path, dst: &Path) -> Result<(), String> {
 }
 
 fn extract_7z(archive: &Path, dst: &Path) -> Result<(), String> {
-    sevenz_rust::decompress_file(archive, dst).map_err(|e| {
+    sevenz_rust2::decompress_file(archive, dst).map_err(|e| {
         let msg = e.to_string();
         if is_antivirus_block(&msg) {
             format!("AV_BLOCKED: {}", msg)
