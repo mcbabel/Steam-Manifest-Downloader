@@ -48,7 +48,8 @@ dirs = "7"
 libc = "0.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_UI_Shell"] }
+windows = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_Shell"] }
+windows-registry = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies.keyring]
 version = "3"

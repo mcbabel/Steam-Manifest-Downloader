@@ -241,47 +241,27 @@ fn linux_steam_candidates() -> Vec<PathBuf> {
     out
 }
 
-#[cfg(target_os = "windows")]
-fn registry_value(key: &str, name: &str) -> Option<PathBuf> {
-    use std::os::windows::process::CommandExt;
-    let output = std::process::Command::new("reg")
-        .args(["query", key, "/v", name])
-        .creation_flags(0x08000000)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    parse_reg_query_value(&String::from_utf8_lossy(&output.stdout), name)
+#[cfg(any(windows, test))]
+fn registry_path(value: &str) -> Option<PathBuf> {
+    let path = value.trim();
+    (!path.is_empty()).then(|| PathBuf::from(path.replace('/', "\\")))
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(windows)]
 fn registry_steam_paths() -> Vec<PathBuf> {
-    [
-        (r"HKCU\Software\Valve\Steam", "SteamPath"),
-        (r"HKLM\SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
-        (r"HKLM\SOFTWARE\Valve\Steam", "InstallPath"),
-    ]
-    .iter()
-    .filter_map(|(key, name)| registry_value(key, name))
-    .collect()
-}
+    use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
 
-#[cfg(any(target_os = "windows", test))]
-fn parse_reg_query_value(text: &str, name: &str) -> Option<PathBuf> {
-    text.lines().find_map(|line| {
-        let line = line.trim();
-        let (key, rest) = line.split_once(char::is_whitespace)?;
-        if !key.eq_ignore_ascii_case(name) {
-            return None;
-        }
-        let (kind, value) = rest.trim_start().split_once(char::is_whitespace)?;
-        if !kind.starts_with("REG_") {
-            return None;
-        }
-        let value = value.trim();
-        (!value.is_empty()).then(|| PathBuf::from(value.replace('/', "\\")))
+    [
+        (CURRENT_USER, r"Software\Valve\Steam", "SteamPath"),
+        (LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
+        (LOCAL_MACHINE, r"SOFTWARE\Valve\Steam", "InstallPath"),
+    ]
+    .into_iter()
+    .filter_map(|(root, key, name)| {
+        let value = root.open(key).ok()?.get_string(name).ok()?;
+        registry_path(&value)
     })
+    .collect()
 }
 
 #[cfg(target_os = "windows")]
@@ -704,20 +684,38 @@ pub async fn download_grid_art(
     (written, icon_path)
 }
 
+#[cfg(any(windows, test))]
+fn is_steam_exe(name: &[u16]) -> bool {
+    let name = name.split(|&c| c == 0).next().unwrap_or_default();
+    name.len() == "steam.exe".len()
+        && String::from_utf16_lossy(name).eq_ignore_ascii_case("steam.exe")
+}
+
 pub fn is_steam_running() -> bool {
-    #[cfg(target_os = "windows")]
+    #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        std::process::Command::new("tasklist")
-            .args(["/FI", "IMAGENAME eq steam.exe", "/FO", "CSV", "/NH"])
-            .creation_flags(0x08000000)
-            .output()
-            .map(|o| {
-                String::from_utf8_lossy(&o.stdout)
-                    .to_ascii_lowercase()
-                    .contains("\"steam.exe\"")
-            })
-            .unwrap_or(false)
+        use windows::core::Owned;
+        use windows::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+            TH32CS_SNAPPROCESS,
+        };
+
+        let Ok(handle) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+            return false;
+        };
+        let snapshot = unsafe { Owned::new(handle) };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut result = unsafe { Process32FirstW(*snapshot, &mut entry) };
+        while result.is_ok() {
+            if is_steam_exe(&entry.szExeFile) {
+                return true;
+            }
+            result = unsafe { Process32NextW(*snapshot, &mut entry) };
+        }
+        false
     }
     #[cfg(target_os = "linux")]
     {
@@ -873,26 +871,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_steam_path_from_reg_query_output() {
-        let out = "\r\nHKEY_CURRENT_USER\\Software\\Valve\\Steam\r\n    SteamPath    REG_SZ    d:/games/steam\r\n\r\n";
+    fn registry_paths_preserve_unicode_and_spaces() {
         assert_eq!(
-            parse_reg_query_value(out, "SteamPath"),
-            Some(PathBuf::from("d:\\games\\steam"))
+            registry_path("d:/Spiele für Zoë/Steam"),
+            Some(PathBuf::from(r"d:\Spiele für Zoë\Steam"))
         );
+        let path = r"C:\Program Files (x86)\Steam";
+        assert_eq!(registry_path(path), Some(PathBuf::from(path)));
     }
 
     #[test]
-    fn reg_query_value_with_spaces_in_path() {
-        let out = "    SteamPath    REG_SZ    c:/program files (x86)/steam\r\n";
-        assert_eq!(
-            parse_reg_query_value(out, "SteamPath"),
-            Some(PathBuf::from("c:\\program files (x86)\\steam"))
-        );
+    fn empty_registry_paths_are_ignored() {
+        assert_eq!(registry_path("   "), None);
     }
 
     #[test]
-    fn reg_query_value_missing() {
-        assert_eq!(parse_reg_query_value("ERROR: not found", "SteamPath"), None);
+    fn windows_steam_process_requires_an_exact_name() {
+        let matches = |s: &str| is_steam_exe(&s.encode_utf16().collect::<Vec<_>>());
+        assert!(matches("Steam.EXE\0unused"));
+        assert!(!matches("steamwebhelper.exe\0"));
+        assert!(!matches("notsteam.exe\0"));
+        assert!(!matches("steam.exe.old\0"));
+        assert!(!matches("\0"));
     }
 
     fn fake_steam(root: &Path, signed_in: bool) {

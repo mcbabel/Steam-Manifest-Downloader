@@ -39,7 +39,6 @@ notify-rust = { version = "4", default-features = false, features = ["z"] }
 raw-window-handle = "0.6"
 
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"
 rusqlite = { version = "0.43", features = ["bundled"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

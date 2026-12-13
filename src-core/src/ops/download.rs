@@ -2,14 +2,13 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-#[cfg(target_os = "windows")]
-use std::os::windows::process::CommandExt;
 use uuid::Uuid;
 
 use crate::services::depot_keys_generator;
 use crate::services::depot_runner::{self, emit_progress, DepotRunConfig, ProgressEvent};
 use crate::services::depot_sources;
 use crate::services::diag;
+use crate::services::disk_space;
 use crate::services::events::{Sink, DOWNLOAD_PROGRESS};
 use crate::services::history;
 use crate::services::hubcap_api;
@@ -571,11 +570,11 @@ async fn run_download_pipeline_inner(
         .await
         .map_err(|e| format!("Failed to create download directory: {}", e))?;
 
-    if let Some(disk_info) = get_disk_space_info(base_dir) {
+    if let Some(disk_info) = disk_space::info(base_dir) {
         let mut event = ProgressEvent::new("status", job_id);
         event.step = Some("disk_space".to_string());
-        event.free_gb = Some(disk_info.0);
-        event.drive = Some(disk_info.1);
+        event.free_gb = Some(disk_info.free_gb);
+        event.drive = Some(disk_info.drive);
         emit_progress(sink, &event);
     }
 
@@ -2424,55 +2423,6 @@ fn resolve_download_dir(dir_path: Option<&str>) -> Option<PathBuf> {
     }
 
     Some(resolved)
-}
-
-#[cfg(target_os = "windows")]
-fn get_disk_space_info(path: &Path) -> Option<(f64, String)> {
-    let path_str = path.to_string_lossy();
-    if path_str.len() < 2 {
-        return None;
-    }
-
-    let drive_letter = path_str.chars().next()?;
-    let drive = format!("{}:", drive_letter);
-
-    let mut cmd = std::process::Command::new("powershell");
-    cmd.args([
-        "-NoProfile",
-        "-Command",
-        &format!("(Get-PSDrive {}).Free", drive_letter),
-    ]);
-    cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
-    let output = cmd.output().ok()?;
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let free_bytes: u64 = stdout.trim().parse().ok()?;
-    let free_gb = (free_bytes as f64) / (1024.0 * 1024.0 * 1024.0);
-    let free_gb = (free_gb * 100.0).round() / 100.0;
-
-    Some((free_gb, drive))
-}
-
-#[cfg(unix)]
-fn get_disk_space_info(path: &Path) -> Option<(f64, String)> {
-    use std::ffi::CString;
-
-    let path_str = path.to_string_lossy();
-    let c_path = CString::new(path_str.as_ref()).ok()?;
-
-    unsafe {
-        let mut stat: libc::statvfs = std::mem::zeroed();
-        let result = libc::statvfs(c_path.as_ptr(), &mut stat);
-        if result != 0 {
-            return None;
-        }
-
-        let free = (stat.f_bavail as u64) * (stat.f_frsize as u64);
-        let free_gb = (free as f64) / (1024.0 * 1024.0 * 1024.0);
-        let free_gb = (free_gb * 100.0).round() / 100.0;
-
-        Some((free_gb, path_str.to_string()))
-    }
 }
 
 #[cfg(test)]
