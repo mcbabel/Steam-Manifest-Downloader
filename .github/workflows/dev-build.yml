@@ -217,7 +217,7 @@ jobs:
 
   release:
     needs: [check, build-windows, build-windows-standalone, build-linux, build-tui-linux, build-tui-windows, build-macos]
-    if: needs.check.outputs.in-main == 'false'
+    if: github.event_name == 'push' && needs.check.outputs.in-main == 'false'
     runs-on: ubuntu-latest
     concurrency:
       group: dev-release
