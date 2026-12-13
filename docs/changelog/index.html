@@ -236,12 +236,28 @@
               <p class="log__d">The downloader retries dropped Steam connections and reports a failed chunk without counting it as downloaded.</p>
             </li>
             <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">The desktop and terminal apps show how many selected depots lack a key. After a failed download, use <strong>Review depots</strong> to return to the selection without starting over.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">Connection and disk errors keep their original cause. The app offers server settings for a failed server lookup and separate guidance for damaged chunks. An incomplete repair no longer reports that every file passed.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">Resuming checks file sizes before trusting a checkpoint. If one chunk fails, the remaining tasks stop. Cancelling during a retry keeps the saved progress.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">The Windows installer and Linux AppImage updater check the SHA-256 digest supplied by GitHub. If it is missing, use the release page to download manually.</p>
+            </li>
+            <li>
               <span class="tag tag--os">Linux</span>
               <p class="log__d">The updater can replace an AppImage in place.</p>
             </li>
             <li>
               <span class="tag tag--chg">Changed</span>
-              <p class="log__d">Updated the Windows bindings to 0.101.0, walkdir to 3.1.0 and Rustls to 0.23.46.</p>
+              <p class="log__d">Updated the Windows bindings, walkdir, TLS certificate libraries, protobuf and RSA. The app now uses sevenz-rust2 to read 7-Zip archives.</p>
             </li>
           </ul>
         </article>
