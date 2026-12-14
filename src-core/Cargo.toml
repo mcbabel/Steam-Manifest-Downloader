@@ -50,7 +50,7 @@ libc = "0.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_Shell"] }
-windows-registry = "0.6"
+windows-registry = "0.101"
 
 [target.'cfg(target_os = "windows")'.dependencies.keyring]
 version = "3"
