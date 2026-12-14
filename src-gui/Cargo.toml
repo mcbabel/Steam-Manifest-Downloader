@@ -40,7 +40,7 @@ notify-rust = { version = "4", default-features = false, features = ["z"] }
 raw-window-handle = "0.6"
 
 [target.'cfg(unix)'.dependencies]
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "6", default-features = false, features = ["tokio"] }
