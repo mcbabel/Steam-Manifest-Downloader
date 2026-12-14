@@ -201,3 +201,160 @@ async fn scroll_thumb_stays_below_the_rounded_corner_on_small_windows() {
         .expect("report scrollbar");
     assert!(thumb.rect.top() >= panel.rect.top() + f32::from(panel.corner_radius.ne));
 }
+
+#[tokio::test]
+async fn working_input_and_depot_clicks_are_not_reported_as_dead() {
+    use egui::{Event, PointerButton};
+    use smd_gui::app::state::{Depot, ParsedData};
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Capture(Mutex<Vec<Value>>);
+    impl Backend for Capture {
+        fn invoke(&self, name: &str, args: Value) -> BoxFuture<Reply> {
+            if name == "emit_telemetry_event" && args["kind"] == "ui_screen" {
+                self.0.lock().unwrap().push(args["props"].clone());
+            }
+            Box::pin(std::future::pending())
+        }
+    }
+
+    let ctx = Context::default();
+    let runtime = tokio::runtime::Handle::current();
+    let capture = Arc::new(Capture::default());
+    let mut app = App::new(
+        &ctx,
+        Boot {
+            backend: capture.clone(),
+            events: Events::channel().1,
+            settings: json!({"language":"en","telemetry_consent":"accepted","telemetry_behavior":"accepted"}),
+            store: LocalStore::memory(),
+            system_locale: "en".into(),
+            platform: Arc::new(Native::new(None, runtime.clone())),
+            runtime,
+        },
+    );
+    let click = |app: &mut App, pos: egui::Pos2| {
+        for pressed in [true, false] {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 1000.0))),
+                time: Some(ctx.cumulative_frame_nr() as f64 / 60.0),
+                events: vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ],
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| app.ui(ui)).textures_delta.clear();
+        }
+    };
+    app.record_layout = true;
+    logic::steps::switch_tab(&mut app, "search");
+    app.ui.show("search-input-block");
+    logic::journey::start_journey(&mut app);
+    for _ in 0..22 {
+        frame_at(&ctx, &mut app, 1000.0, 1000.0);
+    }
+    let input = app.rects["search-appid-input"].center();
+    click(&mut app, input);
+    app.state.set_parsed(Some(ParsedData {
+        main_app_id: "480".into(),
+        depots: vec![Depot {
+            depot_id: "1234567".into(),
+            manifest_id: "1234567890".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }));
+    app.state.depot_order = vec!["1234567".into()];
+    logic::steps::go_to_step(&mut app, 2);
+    for _ in 0..22 {
+        frame_at(&ctx, &mut app, 1000.0, 1000.0);
+    }
+    let manifest = app
+        .layout
+        .iter()
+        .find(|r| r.path.ends_with(".custom-manifest-input"))
+        .unwrap()
+        .rect
+        .center();
+    click(&mut app, manifest);
+    assert!(app.state.selected_depots.is_empty());
+    let checkbox = app
+        .layout
+        .iter()
+        .find(|r| r.path.ends_with(".depot-item__checkbox"))
+        .unwrap()
+        .rect
+        .center();
+    click(&mut app, checkbox);
+    assert!(app.state.selected_depots.contains("1234567"));
+    logic::journey::stop_journey(&mut app);
+    tokio::task::yield_now().await;
+    let data = capture.0.lock().unwrap();
+    for label in ["search-appid-input", "depot-manifest-input", "depot-toggle"] {
+        assert!(data.iter().any(|e| e["clicks"][label] == 1), "{data:?}");
+    }
+    assert!(
+        data.iter()
+            .all(|e| e["dead"].as_object().unwrap().is_empty()),
+        "{data:?}"
+    );
+    assert!(!format!("{data:?}").contains("1234567"));
+}
+
+#[tokio::test]
+async fn a_failed_search_clears_automatic_history_selection() {
+    struct Missing;
+    impl Backend for Missing {
+        fn invoke(&self, name: &str, _: Value) -> BoxFuture<Reply> {
+            match name {
+                "get_settings" => {
+                    Box::pin(async { Ok(json!({"depot_sources":[], "hubcap_api_key":"fixture"})) })
+                }
+                "search_repos" => Box::pin(async {
+                    Ok(json!({"repos":[], "sourceProbe":"unreachable:rate_limited"}))
+                }),
+                _ => Box::pin(std::future::pending()),
+            }
+        }
+    }
+    let ctx = Context::default();
+    let runtime = tokio::runtime::Handle::current();
+    let mut app = App::new(
+        &ctx,
+        Boot {
+            backend: Arc::new(Missing),
+            events: Events::channel().1,
+            settings: json!({"language":"en","telemetry_consent":"declined"}),
+            store: LocalStore::memory(),
+            system_locale: "en".into(),
+            platform: Arc::new(Native::new(None, runtime.clone())),
+            runtime,
+        },
+    );
+    logic::steps::switch_tab(&mut app, "search");
+    app.state.auto_redownload_pending = true;
+    app.state.auto_select_all_on_step2 = true;
+    app.state.auto_select_depot_ids = Some(vec!["481".into()]);
+    app.ui.set_value("search-appid-input", "480");
+    app.record_layout = true;
+    logic::search::perform_search(&mut app);
+    for _ in 0..15 {
+        tokio::task::yield_now().await;
+        frame(&ctx, &mut app, 950.0);
+    }
+    assert!(!app.ui.hidden("search-input-block"));
+    assert!(!app.state.auto_redownload_pending);
+    assert!(!app.state.auto_select_all_on_step2);
+    assert!(app.state.auto_select_depot_ids.is_none());
+    assert!(app
+        .layout
+        .iter()
+        .any(|r| r.text.as_deref() == Some(app.t("advice.rate_limited.title"))));
+}

@@ -410,10 +410,12 @@ fn resume_entry(app: &mut App, entry: Value, mode: &'static str) {
                 let shown: Vec<Value> = depots.iter().map(|d| json!({ "depotId": str_of(d, "depotId"), "manifestId": str_of(d, "manifestId"), "sizeBytes": null })).collect();
                 progress::init_progress_ui(app, &shown);
                 progress::connect_progress_listener(app);
+                config["telemetryJob"] = json!(app.state.dl_nonce);
                 Some(config)
             })
             .await
             .flatten();
+        let started = config.is_some();
         let result = match config {
             Some(config) => tasks.invoke::<Value>("start_download", json!({ "config": config })).await,
             None => Err("settings unavailable".to_string()),
@@ -422,13 +424,18 @@ fn resume_entry(app: &mut App, entry: Value, mode: &'static str) {
             Ok(result) => {
                 tasks.invoke_raw("remove_history_entry", json!({ "entryId": entry["id"] })).await.ok();
                 tasks.post(move |app| {
-                    if app.state.job_id.is_none() {
+                    if app.state.progress_listening && app.state.job_id.is_none() {
                         app.state.job_id = opt_str(&result, "jobId");
                     }
                     app.state.download_dir = opt_str(&result, "downloadDir").or_else(|| opt_str(&entry, "download_dir"));
                 });
             }
             Err(error) => tasks.post(move |app| {
+                if started && app.state.progress_listening && app.state.dl_nonce.is_some() {
+                    app.emit_event("download_completed", telemetry::start_failure(app, &error));
+                    progress::cleanup_progress_listener(app);
+                    telemetry::clear_job_telemetry_state(app);
+                }
                 let text = t!(app, "history.resumeError", message = app.i18n.localize_error(&error));
                 ui::show_toast(app, text, "error", 8000);
                 open_history(app);

@@ -29,7 +29,7 @@ const PIPELINE_STEPS: [&str; 13] = [
 const SPEED_WINDOW_MS: u128 = 3000;
 const SPEED_MIN_WINDOW_MS: u128 = 1500;
 const ETA_DISPLAY_INTERVAL_MS: u128 = 1500;
-const ADVICE_IDS: &[&str] = &["server_unavailable", "chunk_decode", "no_api_key", "no_sources", "app_missing", "no_depot_key", "account_no_depot_key", "manifest_missing", "rate_limited", "network", "disk", "unknown"];
+const ADVICE_IDS: &[&str] = &["invalid_selection", "server_unavailable", "chunk_decode", "no_api_key", "no_sources", "app_missing", "no_depot_key", "account_no_depot_key", "manifest_missing", "rate_limited", "network", "disk", "unknown"];
 const TERMINAL_ELEMENTS: usize = 300;
 
 #[derive(Clone, Debug)]
@@ -582,7 +582,7 @@ fn handle_complete(app: &mut App, msg: &Value) {
     cleanup_progress_listener(app);
     emulator::check_emulator_support(app);
     download_control::maybe_schedule_shutdown(app);
-    queue::queue_after_download(app, if all_ok { "complete" } else { "partial" });
+    queue::queue_after_download(app, if all_ok { "complete" } else if outcome == "partial" { "partial" } else { "failed" });
 }
 
 fn handle_error(app: &mut App, msg: &Value) {
@@ -742,7 +742,7 @@ fn advice_action(action: &str) -> Option<Action> {
     })
 }
 
-fn show_failure_advice(app: &mut App, advice: &Value) {
+pub(super) fn show_failure_advice(app: &mut App, advice: &Value) {
     let id = str_of(advice, "id");
     app.state.suggest_mh_key = id == "no_api_key";
     if !ADVICE_IDS.contains(&id.as_str()) {

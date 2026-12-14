@@ -83,8 +83,12 @@
     "noGamesFound": "No games found. Try the App ID from the game's Steam store link.",
     "sourceFallback": "Source",
     "invalidAppId": "Please enter a valid App ID",
+    "incompleteTitle": "Could not finish checking the depot sources",
+    "incompleteText": "Try again in a moment. If the check still fails, review your sources and proxy in Settings.",
+    "accessDeniedTitle": "A depot source denied access",
+    "accessDeniedText": "Check the source URL and its credentials in Settings, then search again.",
     "noResultsTitle": "App {appId} is not in your depot sources",
-    "noResultsText": "None of your sources has files for this game. Add another source, add a Hubcap or Ryuu key under Sources, or use a .lua or .st file for it.",
+    "noResultsText": "Check whether the App ID belongs to the game or a DLC. Review your sources in Settings or open a matching .lua or .st file.",
     "manageSources": "Manage sources",
     "useUpload": "Upload a file instead",
     "noSourceAlt": "No source at hand? A .lua or .st file works without one."
@@ -271,7 +275,7 @@
       "lead": "We'd like to collect <strong>anonymous</strong> usage statistics so we know which features to invest in.",
       "collectTitle": "We collect",
       "collectItem1": "App version, OS, architecture",
-      "collectItem2": "Which features get used (counters only)",
+      "collectItem2": "Feature counts and download speed ranges",
       "collectItem3": "A random install ID (not tied to you)",
       "collectItem4": "Why a download or an emulator patch failed — which step and what kind of error, from a fixed list of labels",
       "neverTitle": "We never collect",
@@ -433,8 +437,8 @@
     "applyError": "Failed to apply patch: {message}",
     "applyCancelled": "Patch cancelled before the emulator download.",
     "applyReasonUnknown": "no reason reported",
-    "avBlockedTitle": "It looks like your antivirus is blocking gbe_fork.",
-    "avBlockedHint": "Windows Defender (or another antivirus) quarantined the emulator archive during extraction. Allow it in your antivirus (Windows Security → Virus & threat protection → Protection history), then retry. This can need administrator rights; if you cannot change antivirus settings on this PC, the emulator cannot be used here.",
+    "avBlockedTitle": "A security tool blocked extraction",
+    "avBlockedHint": "The archive could not be extracted. Check the security alert and verify the source before continuing. Keep your protection enabled.",
     "avBlockedRetry": "Retry",
     "achievementWatcherHint": "Tip: <a href=\"https://github.com/Shirowwww/Achievement-Watcher-Next\" target=\"_blank\" rel=\"noopener\" class=\"link\">Achievement Watcher Next</a> shows a notification when you unlock an achievement in an emulated game (Windows and Linux). It continues the original Achievement Watcher, which is no longer developed.",
     "hintDownload": "The emulator tools could not be downloaded from GitHub. Check your internet connection and try again later, GitHub limits how often it can be asked. The standalone ZIP version already contains these files and works without this download.",
@@ -1380,6 +1384,10 @@
     "later": "Look around first"
   },
   "advice": {
+    "invalid_selection": {
+      "title": "Check the selected IDs",
+      "text": "Check the App ID, depot ID and manifest ID in your file. Deselect any depot with a missing or invalid ID before trying again."
+    },
     "no_api_key": {
       "title": "Manifest unavailable",
       "text": "Check the selected manifest ID in step 2. The optional ManifestHub fallback has no API key configured."

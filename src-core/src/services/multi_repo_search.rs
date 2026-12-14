@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::services::depot_sources;
+use crate::services::{depot_sources, diag};
 use crate::services::hubcap_api;
 use crate::services::ryuu_api;
 
@@ -25,6 +25,60 @@ pub struct SearchResult {
     pub repos: Vec<RepoResult>,
     #[serde(rename = "sourceProbe", skip_serializing_if = "Option::is_none")]
     pub source_probe: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchIssue {
+    pub title: &'static str,
+    pub detail: &'static str,
+    pub advice: &'static str,
+}
+
+impl SearchIssue {
+    pub fn from_probe(probe: Option<&str>) -> Self {
+        let (title, detail, advice) = match probe {
+            Some("missing") => ("search.noResultsTitle", "search.noResultsText", "search_no_results"),
+            Some("no_sources") => ("advice.no_sources.title", "advice.no_sources.text", "no_sources"),
+            Some("unreachable:rate_limited") => ("advice.rate_limited.title", "advice.rate_limited.text", "rate_limited"),
+            Some("unreachable:unauthorized") => ("search.accessDeniedTitle", "search.accessDeniedText", "search_access_denied"),
+            _ => ("search.incompleteTitle", "search.incompleteText", "search_incomplete"),
+        };
+        Self { title, detail, advice }
+    }
+}
+
+fn provider_failure(error: &str) -> &'static str {
+    if let Some((_, status)) = error.split_once(" returned HTTP ") {
+        if let Some(code) = status.split_whitespace().next().and_then(|v| v.parse().ok()) {
+            return diag::classify_status(code);
+        }
+    }
+    if error.contains("request failed") {
+        diag::CONNECT
+    } else if error.contains("not a valid zip") || error.contains("Failed to parse") {
+        diag::DECODE
+    } else {
+        diag::UNKNOWN
+    }
+}
+
+fn combined_probe(probe: depot_sources::ProbeOutcome, failures: &[&'static str]) -> String {
+    use depot_sources::ProbeOutcome;
+    let mut issue = match probe {
+        ProbeOutcome::Found => return "found".into(),
+        ProbeOutcome::Inconclusive(class) => Some(class),
+        ProbeOutcome::Missing | ProbeOutcome::NoSources => None,
+    };
+    for &class in failures {
+        if class != diag::NOT_FOUND {
+            issue = Some(depot_sources::escalate(issue, class));
+        }
+    }
+    match issue {
+        Some(class) => format!("unreachable:{class}"),
+        None if probe == ProbeOutcome::NoSources && failures.is_empty() => "no_sources".into(),
+        None => "missing".into(),
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,6 +109,7 @@ pub async fn search_repos(
     app_data_dir: &Path,
 ) -> Result<SearchResult, String> {
     let mut found = Vec::new();
+    let mut failures = Vec::new();
 
     if !ryuu_api_key.is_empty() {
         match ryuu_api::fetch_app_data(client, ryuu_api_key, app_data_dir, app_id).await {
@@ -68,7 +123,7 @@ pub async fn search_repos(
                 });
             }
             Err(e) => {
-                eprintln!("[Search] Ryuu lookup failed: {}", e);
+                failures.push(provider_failure(&e));
             }
         }
     }
@@ -85,40 +140,28 @@ pub async fn search_repos(
                 });
             }
             Err(e) => {
-                eprintln!("[Search] Hubcap lookup failed: {}", e);
+                failures.push(provider_failure(&e));
             }
         }
     }
 
-    let mut source_probe: Option<String> = None;
-    if !sources.is_empty() {
-        match depot_sources::probe_app(client, sources, app_id).await {
-            depot_sources::ProbeOutcome::Found => {
-                source_probe = Some("found".to_string());
-                found.push(RepoResult {
-                    repo: "configured".to_string(),
-                    date: None,
-                    sha: None,
-                    source_type: "remote".to_string(),
-                    source: Some("remote".to_string()),
-                });
-            }
-            depot_sources::ProbeOutcome::Missing => {
-                source_probe = Some("missing".to_string());
-            }
-            depot_sources::ProbeOutcome::Inconclusive(class) => {
-                source_probe = Some(format!("unreachable:{}", class));
-                eprintln!(
-                    "[Search] manifest sources unreachable ({}) — app {} may exist but could not be verified",
-                    class, app_id
-                );
-            }
-            depot_sources::ProbeOutcome::NoSources => {
-                source_probe = Some("no_sources".to_string());
-            }
-        }
+    let probe = depot_sources::probe_app(client, sources, app_id).await;
+    if probe == depot_sources::ProbeOutcome::Found {
+        found.push(RepoResult {
+            repo: "configured".into(),
+            date: None,
+            sha: None,
+            source_type: "remote".into(),
+            source: Some("remote".into()),
+        });
     }
-
+    let source_probe = if found.is_empty() {
+        Some(combined_probe(probe, &failures))
+    } else if sources.is_empty() {
+        None
+    } else {
+        Some(combined_probe(probe, &[]))
+    };
     Ok(SearchResult { repos: found, source_probe })
 }
 
@@ -180,4 +223,32 @@ pub async fn get_repo_manifests(
         files,
         depot_keys: app_data.depot_keys,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use depot_sources::ProbeOutcome::*;
+
+    #[test]
+    fn only_definitive_misses_show_the_missing_message() {
+        assert_eq!(combined_probe(NoSources, &[]), "no_sources");
+        assert_eq!(combined_probe(NoSources, &[diag::NOT_FOUND]), "missing");
+        assert_eq!(combined_probe(Missing, &[diag::NOT_FOUND]), "missing");
+        assert_eq!(combined_probe(Missing, &[diag::CONNECT]), "unreachable:connect");
+        assert_eq!(combined_probe(Inconclusive(diag::SERVER_ERROR), &[diag::RATE_LIMITED]), "unreachable:rate_limited");
+        assert_eq!(combined_probe(Found, &[diag::UNAUTHORIZED]), "found");
+        assert_eq!(SearchIssue::from_probe(Some("missing")).advice, "search_no_results");
+        for probe in [None, Some("unreachable:unknown"), Some("no_sources"), Some("unreachable:unauthorized")] {
+            assert_ne!(SearchIssue::from_probe(probe).advice, "search_no_results");
+        }
+    }
+
+    #[test]
+    fn provider_errors_use_only_fixed_labels() {
+        assert_eq!(provider_failure("Hubcap returned HTTP 401 Unauthorized"), diag::UNAUTHORIZED);
+        assert_eq!(provider_failure("Ryuu returned HTTP 404 Not Found"), diag::NOT_FOUND);
+        assert_eq!(provider_failure("Ryuu returned HTTP 429 Too Many Requests"), diag::RATE_LIMITED);
+        assert_eq!(provider_failure("Unexpected error with a private filename"), diag::UNKNOWN);
+    }
 }

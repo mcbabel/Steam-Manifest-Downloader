@@ -1,4 +1,5 @@
 use serde_json::{json, Value};
+use smd_core::services::multi_repo_search::SearchIssue;
 
 use super::util::{date_time_medium_short, escape_html, opt_str, str_of};
 use super::{account, select, settings, steps, telemetry, ui};
@@ -14,21 +15,28 @@ pub fn perform_search(app: &mut App) {
     if text.is_empty() {
         return;
     }
-    let digits: String = text.chars().take_while(|c| c.is_ascii_digit()).collect();
-    let app_id = match digits.parse::<u64>() {
-        Ok(value) if value > 0 => value,
-        _ => {
-            return show_search_error(app, |i18n| i18n.t("search.invalidAppId").to_string());
-        }
+    let Some(app_id) = text.parse::<u64>().ok().filter(|_| super::util::is_valid_app_id(&text)) else {
+        clear_redownload(app);
+        return show_search_error(app, |i18n| i18n.t("search.invalidAppId").to_string());
     };
+    if app.state.search_app_id.is_some_and(|old| old != app_id) {
+        clear_redownload(app);
+    }
     app.ui.hide("search-error");
     ui::hide_next_steps(app, "search-next-steps");
     app.ui.hide("search-results");
     app.ui.hide("search-next-row");
     app.ui.hide("search-game-banner");
+    app.ui.set_text("search-game-name", "");
+    app.ui.set_text("search-game-description", "");
+    app.ui.remove_attr("search-game-image", "src");
     app.state.selected_repo = None;
     app.state.search_repos.clear();
     app.state.search_app_id = Some(app_id);
+    app.state.game_name = None;
+    app.state.header_image = None;
+    app.state.game_denuvo = false;
+    app.ui.hide("manifest-loading");
     app.state.account_mode = false;
     app.ui.hide("search-account-row");
     hide_playtests(app);
@@ -37,6 +45,7 @@ pub fn perform_search(app: &mut App) {
     fetch_search_game_info(app, app_id);
     show_playtests(app, app_id);
     app.tasks.call("search_repos", json!({ "appId": app_id.to_string() }), move |app, raw: Result<Value, String>| {
+        if app.state.search_app_id != Some(app_id) { return; }
         app.ui.hide("search-loading");
         app.ui.set_disabled("btn-search", false);
         match raw {
@@ -59,20 +68,31 @@ pub fn perform_search(app: &mut App) {
                     app.ui.show("search-account-row");
                 }
                 if count == 0 {
-                    show_search_no_results(app, app_id);
-                    telemetry::report_error(app, "search", None, Some("search.noResults"));
+                    clear_redownload(app);
+                    let issue = SearchIssue::from_probe(raw["sourceProbe"].as_str());
+                    show_search_no_results(app, app_id, issue);
                     return;
                 }
                 render_repo_list(app);
                 app.ui.show("search-results");
             }
             Err(error) => {
+                clear_redownload(app);
                 emit_search_outcome(app, 0, Some("error"));
                 telemetry::report_error(app, "search", Some(&error), None);
                 show_search_error(app, move |i18n| i18n.localize_error(&error));
             }
         }
     });
+}
+
+fn clear_redownload(app: &mut App) {
+    if app.state.auto_redownload_pending {
+        app.state.auto_redownload_pending = false;
+        app.state.auto_select_all_on_step2 = false;
+        app.state.auto_select_depot_ids = None;
+        app.state.latest_on_select = false;
+    }
 }
 
 fn emit_search_outcome(app: &mut App, repo_count: usize, probe: Option<&str>) {
@@ -82,28 +102,28 @@ fn emit_search_outcome(app: &mut App, repo_count: usize, probe: Option<&str>) {
     app.emit_event("search_performed", json!({ "found": repo_count > 0, "repo_count": repo_count, "source_probe": source, "probe_class": class }));
 }
 
-fn show_search_no_results(app: &mut App, app_id: u64) {
-    let title = Text::new(&app.i18n, move |i18n| tr!(i18n, "search.noResultsTitle", appId = app_id));
-    let text = Text::new(&app.i18n, |i18n| tr!(i18n, "search.noResultsText"));
+fn show_search_no_results(app: &mut App, app_id: u64, issue: SearchIssue) {
+    let title = Text::new(&app.i18n, move |i18n| tr!(i18n, issue.title, appId = app_id));
+    let text = Text::new(&app.i18n, move |i18n| tr!(i18n, issue.detail));
     let actions = vec![
         (
             Text::new(&app.i18n, |i18n| tr!(i18n, "search.manageSources")),
-            ui::action(|app| {
-                app.emit_event("advice_action", json!({ "advice": "search_no_results", "action": "sources" }));
+            ui::action(move |app| {
+                app.emit_event("advice_action", json!({ "advice": issue.advice, "action": "sources" }));
                 settings::open_settings(app, Some("sources"));
             }),
         ),
         (
             Text::new(&app.i18n, |i18n| tr!(i18n, "search.useUpload")),
-            ui::action(|app| {
-                app.emit_event("advice_action", json!({ "advice": "search_no_results", "action": "upload" }));
+            ui::action(move |app| {
+                app.emit_event("advice_action", json!({ "advice": issue.advice, "action": "upload" }));
                 steps::switch_tab(app, "upload");
             }),
         ),
     ];
     ui::render_next_steps(app, "search-next-steps", title, text, false, actions);
     app.ui.show("search-next-steps");
-    app.emit_event("advice_shown", json!({ "advice": "search_no_results" }));
+    app.emit_event("advice_shown", json!({ "advice": issue.advice }));
 }
 
 pub fn show_search_error(app: &mut App, message: impl Fn(&crate::i18n::I18n) -> String + 'static) {
@@ -131,7 +151,7 @@ fn fetch_search_game_info(app: &mut App, app_id: u64) {
     app.ui.hide("search-game-banner");
     app.tasks.call("get_steam_app_info", json!({ "appId": app_id.to_string() }), move |app, info: Result<Value, String>| {
         let Ok(info) = info else { return };
-        if info.is_null() {
+        if app.state.search_app_id != Some(app_id) || info.is_null() {
             return;
         }
         app.state.game_denuvo = info["denuvo"].as_bool().unwrap_or(false);
@@ -198,6 +218,7 @@ pub fn proceed_from_search(app: &mut App) {
     app.ui.hide("search-error");
     let args = json!({ "appId": app_id.to_string(), "repo": repo.name, "sha": repo.sha });
     app.tasks.call("get_repo_manifests", args, move |app, raw: Result<Value, String>| match raw {
+        _ if app.state.search_app_id != Some(app_id) => return,
         Ok(raw) => {
             let depots: Vec<Depot> = raw["manifests"]
                 .as_array()

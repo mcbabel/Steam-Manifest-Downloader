@@ -1020,8 +1020,8 @@ impl App {
                     .is_some_and(|(p, at)| p == pos && at.elapsed() < Duration::from_millis(450));
                 self.last_click = Some((pos, Instant::now()));
                 let hit = self.ctx.hit_at(pos).cloned();
-                self.journey_click(pos, hit.as_ref().map(|h| &h.action));
                 let Some(hit) = hit else {
+                    self.journey_click(pos, None);
                     return;
                 };
                 if let Some(fid) = hit.fid {
@@ -1031,6 +1031,7 @@ impl App {
                     (true, Some(d)) => d,
                     _ => hit.action,
                 };
+                self.journey_click(pos, Some(&action));
                 self.dispatch(action);
             }
             MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {

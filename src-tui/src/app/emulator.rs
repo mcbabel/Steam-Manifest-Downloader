@@ -1367,15 +1367,7 @@ impl App {
                     self.queue_modal(m);
                     return;
                 }
-                let class = if err.contains("AV_BLOCKED") {
-                    "av_blocked"
-                } else if err.contains("GitHub") {
-                    "release_fetch_failed"
-                } else if err.contains("download returned HTTP") {
-                    "emu_download_failed"
-                } else {
-                    "unknown"
-                };
+                let class = smd_core::services::emulator::patch_error_class(&err);
                 self.emit(
                     "patch_applied",
                     Some(serde_json::json!({
@@ -1386,7 +1378,7 @@ impl App {
                 );
                 if let Some(e) = self.emu.as_mut() {
                     e.busy = false;
-                    if err.contains("AV_BLOCKED") {
+                    if class == "av_blocked" {
                         e.av_blocked = true;
                         e.status = Some((
                             Tone::Error,

@@ -224,6 +224,26 @@ mod probe_tests {
     }
 
     #[tokio::test]
+    async fn a_search_only_reports_missing_if_every_source_agrees() {
+        use crate::services::multi_repo_search::{search_repos, SearchIssue};
+        for (statuses, expected) in [
+            (vec![], "no_sources"),
+            (vec!["404 Not Found"], "search_no_results"),
+            (vec!["404 Not Found", "503 Service Unavailable"], "search_incomplete"),
+            (vec!["401 Unauthorized"], "search_access_denied"),
+            (vec!["429 Too Many Requests"], "rate_limited"),
+        ] {
+            let mut sources = Vec::new();
+            for status in statuses {
+                sources.push(serving(status).await);
+            }
+            let result = search_repos(&client(), &sources, "480", "", "", std::path::Path::new(".")).await.unwrap();
+            assert!(result.repos.is_empty());
+            assert_eq!(SearchIssue::from_probe(result.source_probe.as_deref()).advice, expected);
+        }
+    }
+
+    #[tokio::test]
     async fn definite_404_reads_as_missing() {
         let sources = vec![serving("404 Not Found").await];
         assert_eq!(probe_app(&client(), &sources, "999999991").await, ProbeOutcome::Missing);
@@ -295,7 +315,7 @@ fn signals_absence_with_503(url: &str) -> bool {
     url.contains("archive.org/")
 }
 
-fn escalate(current: Option<&'static str>, incoming: &'static str) -> &'static str {
+pub(super) fn escalate(current: Option<&'static str>, incoming: &'static str) -> &'static str {
     fn rank(c: &str) -> u8 {
         match c {
             diag::RATE_LIMITED => 6,

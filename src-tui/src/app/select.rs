@@ -17,6 +17,16 @@ use crate::theme;
 use crate::ui::widgets::{self, Btn, ButtonSpec, InputSpec, Tone};
 use crate::ui::{split_h, take_bottom, take_top, Ctx, Fid, Kind, ScrollView};
 
+fn bind_depot_row(ctx: &mut Ctx, r: Rect, list_fid: Fid, pos: usize) {
+    ctx.row(r, list_fid, Action::ListSelect(ListId::Depots, pos), Action::ToggleDepot(pos));
+    ctx.row(
+        Rect::new(r.x, r.y, r.width.min(5), 1),
+        list_fid,
+        Action::ToggleDepot(pos),
+        Action::ListSelect(ListId::Depots, pos),
+    );
+}
+
 impl App {
     fn has_depot_key(&self, depot: &DepotRow) -> bool {
         depot.depot_key.as_deref().is_some_and(|key| !key.trim().is_empty())
@@ -578,6 +588,7 @@ impl App {
             .collect();
 
         let config = DownloadConfig {
+            telemetry_job: None,
             app_id: parsed.main_app_id.clone(),
             game_name: self.wiz.game_name.clone(),
             depots,
@@ -621,10 +632,13 @@ impl App {
 
     pub(super) fn begin_download(
         &mut self,
-        config: DownloadConfig,
+        mut config: DownloadConfig,
         depot_ids: Vec<String>,
         native: bool,
     ) {
+        config.telemetry_job = self.dl_context.lock().ok().and_then(|ctx| {
+            ctx.as_ref()?.get("job")?.as_str().map(str::to_owned)
+        });
         let mut progress = ProgressState::new(&depot_ids, native);
         progress.status = t("tui.progress.initializing");
         self.wiz.progress = Some(progress);
@@ -643,18 +657,26 @@ impl App {
             let r = smd_core::ops::download::start_download(sink, &core, &dir, config).await;
             apply(move |app| match r {
                 Ok(v) => {
-                    if app.wiz.job_id.is_none() {
+                    if app.wiz.job_id.is_none() && app.wiz.progress.as_ref().is_some_and(|p| p.finished.is_none()) {
                         app.wiz.job_id = v["jobId"].as_str().map(String::from);
                     }
                     app.wiz.result_dir = v["downloadDir"].as_str().map(String::from);
                 }
                 Err(e) => {
+                    let mut props = smd_core::services::diag::start_failure(&e);
+                    props["err_key"] = serde_json::json!(crate::i18n::error_key(&e).unwrap_or_else(|| "unmatched".into()));
+                    let advice = smd_core::services::diag::advice_for_diag(&props);
+                    app.emit("download_completed", Some(props));
                     let e = crate::i18n::localize_error(&e);
                     app.log(
                         super::state::LogKind::Error,
                         tf("progress.errorLine", &[("message", &e)]),
                     );
                     app.finish_download(false, e);
+                    if let Some(advice) = advice {
+                        app.set_advice(&serde_json::json!({ "advice": advice.to_json() }));
+                    }
+                    app.queue_after(super::queue::QueueOutcome::Failed);
                 }
             })
         });
@@ -1001,13 +1023,7 @@ impl App {
                 );
                 widgets::text(buf, sr, &s, theme::muted());
             }
-            ctx.row(
-                r,
-                list_fid,
-                Action::ListSelect(ListId::Depots, pos),
-                Action::ToggleDepot(pos),
-            );
-            ctx.click(Rect::new(r.x, r.y, 5, 1), Action::ToggleDepot(pos));
+            bind_depot_row(ctx, r, list_fid, pos);
         }
         if vis.is_empty() {
             widgets::text(
@@ -1365,6 +1381,21 @@ fn os_tags(oslist: Option<String>, osarch: Option<String>) -> Vec<(String, ratat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_double_click_toggles_the_depot_only_once() {
+        use ratatui::layout::Position;
+        let mut ctx = Ctx::default();
+        let fid = Fid::new("depots");
+        bind_depot_row(&mut ctx, Rect::new(1, 2, 20, 1), fid, 3);
+        let checkbox = ctx.hit_at(Position::new(2, 2)).unwrap();
+        assert_eq!(checkbox.fid, Some(fid));
+        assert!(matches!(checkbox.action, Action::ToggleDepot(3)));
+        assert!(matches!(checkbox.double, Some(Action::ListSelect(ListId::Depots, 3))));
+        let row = ctx.hit_at(Position::new(8, 2)).unwrap();
+        assert!(matches!(row.action, Action::ListSelect(ListId::Depots, 3)));
+        assert!(matches!(row.double, Some(Action::ToggleDepot(3))));
+    }
 
     #[test]
     fn parses_manifest_filenames() {

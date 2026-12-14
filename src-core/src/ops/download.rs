@@ -29,6 +29,8 @@ const JOB_RETENTION: std::time::Duration = std::time::Duration::from_secs(30 * 6
 
 #[derive(Debug, Clone, Deserialize, serde::Serialize)]
 pub struct DownloadConfig {
+    #[serde(default, rename = "telemetryJob", skip_serializing)]
+    pub telemetry_job: Option<String>,
     #[serde(rename = "mainAppId", alias = "app_id")]
     pub app_id: String,
     #[serde(rename = "gameName", alias = "game_name")]
@@ -121,7 +123,10 @@ pub struct DepotConfig {
 }
 
 fn validate_download_ids(config: &DownloadConfig) -> Result<(), String> {
-    config.app_id.parse::<u64>().map_err(|_| {
+    if config.depots.is_empty() {
+        return Err("No depots selected".into());
+    }
+    config.app_id.parse::<std::num::NonZeroU32>().map_err(|_| {
         format!(
             "Invalid App ID '{}': expected a numeric Steam App ID",
             config.app_id
@@ -129,7 +134,7 @@ fn validate_download_ids(config: &DownloadConfig) -> Result<(), String> {
     })?;
 
     for depot in &config.depots {
-        depot.depot_id.parse::<u64>().map_err(|_| {
+        depot.depot_id.parse::<std::num::NonZeroU32>().map_err(|_| {
             format!(
                 "Invalid depot ID '{}': expected a numeric Steam depot ID",
                 depot.depot_id
@@ -322,6 +327,7 @@ pub async fn start_download(
                         "events.unexpectedError",
                         serde_json::json!({ "error": e.to_string() }),
                     );
+                    event.diag = Some(diag::failure(&e, diag::Stage::Unknown));
                     emit_progress(&sink_clone, &event);
                 }
 
@@ -391,6 +397,7 @@ async fn run_download_pipeline(
         Err(e) => {
             let mut event = ProgressEvent::new("error", job_id);
             event.localized(e.clone(), "events.accountError", serde_json::json!({ "error": e }));
+            event.diag = Some(diag::failure(&e, diag::Stage::Login));
             emit_progress(sink, &event);
             return Err(ALREADY_REPORTED.to_string());
         }
@@ -546,6 +553,7 @@ async fn run_download_pipeline_inner(
         job_id,
         serde_json::json!({
             "engine": engine_label,
+            "job": config.telemetry_job.as_deref().filter(|id| id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())),
             "depot_bucket": diag::count_bucket(config.depots.len()),
             "mode": mode,
             "resumed": config.resume_mode.is_some(),
@@ -625,6 +633,7 @@ async fn run_download_pipeline_inner(
                     "events.noSources",
                     serde_json::json!({}),
                 );
+                event.diag = Some(diag::failure("no manifest sources configured", diag::Stage::SourceProbe));
                 emit_progress(sink, &event);
                 return Ok(());
             }
@@ -1132,9 +1141,8 @@ async fn run_download_pipeline_inner(
         .speed_limit
         .as_deref()
         .unwrap_or(&settings.download_speed_limit);
-    crate::services::speed_limit::set_limit(
-        crate::services::speed_limit::parse_speed_limit(speed_limit_text)?,
-    );
+    let speed_limit = crate::services::speed_limit::parse_speed_limit(speed_limit_text)?;
+    crate::services::speed_limit::set_limit(speed_limit);
     let server_choice = match config.download_server.as_deref() {
         Some(v) => crate::services::cdn_servers::parse_override(v)?,
         None => crate::services::cdn_servers::ServerChoice::from_settings(settings.download_region, &settings.download_server),
@@ -1281,20 +1289,20 @@ async fn run_download_pipeline_inner(
         },
         serde_json::json!({ "ok": dl_success_count, "total": selected_total }),
     );
-    event.results = Some(serde_json::Value::Array(download_results));
-    event.diag = Some(diag::summarize(
+    let elapsed = started.elapsed();
+    let mut summary = diag::summarize(
         &all_diags,
-        &diag::tried_from_results(
-            event
-                .results
-                .as_ref()
-                .and_then(|v| v.as_array())
-                .map(|a| a.as_slice())
-                .unwrap_or(&[]),
-        ),
-        started.elapsed().as_secs(),
+        &diag::tried_from_results(&download_results),
+        elapsed.as_secs(),
         engine_label,
-    ));
+    );
+    if use_native && complete_ok && speed_limit.is_none() && crate::services::speed_limit::current_limit().is_none() {
+        if let Some(bucket) = diag::write_rate_bucket(&download_results, elapsed) {
+            summary["write_mib_s"] = serde_json::json!(bucket);
+        }
+    }
+    event.results = Some(serde_json::Value::Array(download_results));
+    event.diag = Some(summary);
     emit_progress(sink, &event);
 
     let status = outcome.as_str();
@@ -1568,10 +1576,12 @@ fn prepare_native_depot(
         .depot_id
         .parse()
         .map_err(|_| format!("invalid depot id '{}'", depot.depot_id))?;
-    let manifest_id_u: u64 = depot
+    let manifest_id_u = depot
         .manifest_id
-        .parse()
-        .map_err(|_| format!("invalid manifest id '{}'", depot.manifest_id))?;
+        .trim()
+        .parse::<std::num::NonZeroU64>()
+        .map_err(|_| format!("invalid manifest id '{}'", depot.manifest_id))?
+        .get();
     let info = depot_infos
         .iter()
         .find(|d| d.depot_id.to_string() == depot.depot_id)
@@ -2499,6 +2509,21 @@ mod native_depot_prepare_tests {
             assert!(!manifest_can_help(error), "{error}");
         }
         assert!(manifest_can_help("Manifest not found: 481_77.manifest (HTTP 404 Not Found)"));
+    }
+
+    #[test]
+    fn reject_invalid_ids_before_filesystem_or_network_work() {
+        for (app, depot) in [("0", "1"), ("1", "0"), ("1", "4294967296"), ("wrong", "1")] {
+            let config: DownloadConfig = serde_json::from_value(serde_json::json!({
+                "mainAppId":app, "selectedDepots":[{"depotId":depot,"manifestId":"1"}]
+            })).unwrap();
+            assert!(validate_download_ids(&config).is_err());
+        }
+        let config: DownloadConfig = serde_json::from_value(serde_json::json!({
+            "mainAppId":"1", "selectedDepots":[], "telemetryJob":"0123456789abcdef"
+        })).unwrap();
+        assert!(validate_download_ids(&config).is_err());
+        assert!(serde_json::to_value(config).unwrap().get("telemetryJob").is_none());
     }
 
     #[test]

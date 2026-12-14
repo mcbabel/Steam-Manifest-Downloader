@@ -1,4 +1,5 @@
 use std::time::{Duration, Instant};
+use smd_core::services::multi_repo_search::SearchIssue;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::buffer::Buffer;
@@ -43,8 +44,9 @@ impl App {
                 self.perform_search();
             }
             Action::SearchHint(action) => {
-                self.emit("advice_action", Some(serde_json::json!({ "advice": "search_no_results", "action": action })));
-                self.wiz.search_no_results = false;
+                if let Some(issue) = self.wiz.search_issue.take() {
+                    self.emit("advice_action", Some(serde_json::json!({ "advice": issue.advice, "action": action })));
+                }
                 match *action {
                     "sources" => {
                         self.dispatch(Action::Nav(Page::Settings));
@@ -176,23 +178,20 @@ impl App {
                 }
             }
         }
-        let Ok(app_id) = raw.parse::<u64>() else {
-            self.wiz.search_error = Some(t("tui.search.invalidAppId"));
-            return;
-        };
-        if app_id == 0 {
+        if !is_valid_app_id(&raw) {
             self.wiz.search_error = Some(t("tui.search.invalidAppId"));
             return;
         }
-        let app_id = app_id.to_string();
+        let app_id = raw;
         self.wiz.ac = Default::default();
         self.wiz.search_error = None;
-        self.wiz.search_no_results = false;
+        self.wiz.search_issue = None;
         self.wiz.repos.clear();
         self.wiz.repo_chosen = None;
         self.wiz.repo_selected = 0;
         self.wiz.search_app_id = Some(app_id.clone());
         self.wiz.search_loading = true;
+        self.wiz.manifests_loading = false;
         self.wiz.game_name = None;
         self.wiz.game_denuvo = false;
         self.wiz.header_image = None;
@@ -206,10 +205,10 @@ impl App {
         self.spawn(async move {
             let r = smd_core::ops::search::search_repos(&core, &dir, &app_id).await;
             apply(move |app| {
-                app.wiz.search_loading = false;
                 if app.wiz.search_app_id.as_deref() != Some(app_id.as_str()) {
                     return;
                 }
+                app.wiz.search_loading = false;
                 match r {
                     Ok(res) => {
                         let probe = res.source_probe.clone().unwrap_or_default();
@@ -225,8 +224,9 @@ impl App {
                         );
                         app.wiz.repos = res.repos;
                         if app.wiz.repos.is_empty() {
-                            app.wiz.search_no_results = true;
-                            app.emit("advice_shown", Some(serde_json::json!({ "advice": "search_no_results" })));
+                            let issue = SearchIssue::from_probe(res.source_probe.as_deref());
+                            app.wiz.search_issue = Some(issue);
+                            app.emit("advice_shown", Some(serde_json::json!({ "advice": issue.advice })));
                             app.wiz.auto_redownload = false;
                             return;
                         }
@@ -312,7 +312,7 @@ impl App {
         };
         self.wiz.manifests_loading = true;
         self.wiz.search_error = None;
-        self.wiz.search_no_results = false;
+        self.wiz.search_issue = None;
         let core = self.core.clone();
         let dir = self.data_dir.clone();
         self.spawn(async move {
@@ -325,6 +325,9 @@ impl App {
             )
             .await;
             apply(move |app| {
+                if app.wiz.search_app_id.as_deref() != Some(app_id.as_str()) {
+                    return;
+                }
                 app.wiz.manifests_loading = false;
                 match r {
                     Ok(m) => {
@@ -465,6 +468,7 @@ impl App {
             self.wiz.ac = Default::default();
             return;
         }
+        self.wiz.ac = Default::default();
         self.wiz.ac.target = Some(target);
         self.wiz.ac.pending = Some((val, Instant::now()));
     }
@@ -479,11 +483,12 @@ impl App {
         self.wiz.ac.pending = None;
         self.wiz.ac.loading = true;
         self.wiz.ac.last_query = query.clone();
+        let target = self.wiz.ac.target;
         let core = self.core.clone();
         self.spawn(async move {
             let r = smd_core::ops::search::search_steam_games(&core.http_client, &query).await;
             apply(move |app| {
-                if app.wiz.ac.last_query != query || app.wiz.ac.target.is_none() {
+                if app.wiz.ac.last_query != query || app.wiz.ac.target != target || target.is_none() {
                     return;
                 }
                 app.wiz.ac.loading = false;
@@ -872,12 +877,12 @@ impl App {
             let h = widgets::status_height(e, rest.width).min(3);
             widgets::status(buf, take_top(&mut rest, h), Tone::Error, e, 0);
         }
-        if self.wiz.search_no_results {
+        if let Some(issue) = self.wiz.search_issue {
             let app_id = self.wiz.search_app_id.clone().unwrap_or_default();
-            let title = tf("search.noResultsTitle", &[("appId", &app_id)]);
+            let title = tf(issue.title, &[("appId", &app_id)]);
             let h = widgets::status_height(&title, rest.width).min(2);
             widgets::status(buf, take_top(&mut rest, h), Tone::Warning, &title, 0);
-            let text = t("search.noResultsText");
+            let text = t(issue.detail);
             let h = widgets::wrap_height(&text, rest.width.saturating_sub(2)).min(4);
             let r = take_top(&mut rest, h);
             widgets::paragraph(buf, Rect::new(r.x + 2, r.y, r.width.saturating_sub(2), r.height), &text, theme::dim());

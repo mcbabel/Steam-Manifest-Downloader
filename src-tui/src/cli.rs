@@ -408,6 +408,11 @@ struct Plan {
     all_app_ids: Vec<String>,
 }
 
+fn empty_search_message(app_id: &str, probe: Option<&str>) -> String {
+    let issue = smd_core::services::multi_repo_search::SearchIssue::from_probe(probe);
+    format!("{}\n{}", tf(issue.title, &[("appId", &app_id)]), t(issue.detail))
+}
+
 async fn plan_from_source(
     core: &AppState,
     dir: &std::path::Path,
@@ -415,6 +420,9 @@ async fn plan_from_source(
 ) -> Result<Plan, String> {
     if is_numeric(&args.source) {
         let res = smd_core::ops::search::search_repos(core, dir, &args.source).await?;
+        if res.repos.is_empty() {
+            return Err(empty_search_message(&args.source, res.source_probe.as_deref()));
+        }
         let repo = res.repos.get(args.result).cloned().ok_or_else(|| {
             tf(
                 "tui.cli.appNotFoundResult",
@@ -916,7 +924,8 @@ pub async fn download(dir: PathBuf, args: DownloadArgs) -> i32 {
         return 1;
     }
 
-    let config = DownloadConfig {
+    let mut config = DownloadConfig {
+        telemetry_job: None,
         app_id: plan.app_id.clone(),
         game_name: plan.game_name.clone(),
         depots: chosen
@@ -1006,6 +1015,7 @@ pub async fn download(dir: PathBuf, args: DownloadArgs) -> i32 {
     }
     let depot_ids: Vec<String> = config.depots.iter().map(|d| d.depot_id.clone()).collect();
     let job_tag: String = uuid::Uuid::new_v4().simple().to_string().chars().take(16).collect();
+    config.telemetry_job = Some(job_tag.clone());
     let mut ctx = serde_json::Map::new();
     for (k, v) in [
         ("job", serde_json::json!(job_tag)),
@@ -1031,10 +1041,9 @@ pub async fn download(dir: PathBuf, args: DownloadArgs) -> i32 {
         match smd_core::ops::download::start_download(sink.clone(), &core, &dir, config).await {
             Ok(v) => v,
             Err(e) => {
-                cli_emit("download_completed", merged(&ctx, serde_json::json!({
-                    "success": false, "outcome": "failed", "fail_stage": "unknown", "fail_class": "unknown",
-                    "err_key": crate::i18n::error_key(&e).unwrap_or_else(|| "unmatched".into()),
-                }))).await;
+                let mut props = smd_core::services::diag::start_failure(&e);
+                props["err_key"] = serde_json::json!(crate::i18n::error_key(&e).unwrap_or_else(|| "unmatched".into()));
+                cli_emit("download_completed", merged(&ctx, props)).await;
                 errln!("{}", tf("tui.cli.error", &[("message", &e)]));
                 return 1;
             }
@@ -1391,7 +1400,11 @@ pub async fn search(dir: PathBuf, args: SearchArgs) -> i32 {
     }
     let res = match smd_core::ops::search::search_repos(&core, &dir, &args.query).await {
         Ok(r) => {
-            cli_emit("search_performed", serde_json::json!({ "found": !r.repos.is_empty(), "by": "app_id", "repo_count": r.repos.len() })).await;
+            let mut probe = r.source_probe.as_deref().unwrap_or_default().split(':');
+            cli_emit("search_performed", serde_json::json!({
+                "found": !r.repos.is_empty(), "by": "app_id", "repo_count": r.repos.len(),
+                "source_probe": probe.next().filter(|s| !s.is_empty()), "probe_class": probe.next(),
+            })).await;
             r
         }
         Err(e) => {
@@ -1411,7 +1424,7 @@ pub async fn search(dir: PathBuf, args: SearchArgs) -> i32 {
             }
         }
         if res.repos.is_empty() {
-            outln!("{}", tf("tui.cli.appNotFound", &[("app", &args.query)]));
+            outln!("{}", empty_search_message(&args.query, res.source_probe.as_deref()));
             return 1;
         }
         for (i, r) in res.repos.iter().enumerate() {

@@ -106,14 +106,18 @@ pub fn telemetry_nonce() -> String {
     format!("{:016x}", hasher.finish())
 }
 
-pub fn classify_start_failure(error: &str) -> Value {
-    if error.contains("Invalid App ID") || error.contains("Invalid depot ID") {
-        return json!({ "fail_stage": "source_probe", "fail_class": "decode" });
-    }
-    if error.contains("Cannot create download directory") {
-        return json!({ "fail_stage": "disk", "fail_class": "io" });
-    }
-    json!({ "fail_stage": "unknown", "fail_class": "unknown" })
+pub fn start_failure(app: &App, error: &str) -> Value {
+    merged([
+        job_context(app),
+        smd_core::services::diag::start_failure(error),
+        json!({
+            "depots_total": app.state.dl_depot_count.unwrap_or(0),
+            "depots_ok": 0,
+            "duration_bucket": elapsed_bucket(app),
+            "engine": app.state.current_engine.as_deref().unwrap_or("native"),
+            "err_key": error_key_or_unmatched(error),
+        }),
+    ])
 }
 
 pub fn merge(target: &mut Value, extra: Value) {
@@ -231,15 +235,7 @@ pub fn with_emu_hint(i18n: &crate::i18n::I18n, text: &str, sources: &[&str]) -> 
 }
 
 pub fn classify_emu_command_error(error: &str) -> &'static str {
-    if error.contains("AV_BLOCKED") {
-        "av_blocked"
-    } else if error.contains("GitHub") {
-        "release_fetch_failed"
-    } else if error.contains("download returned HTTP") {
-        "emu_download_failed"
-    } else {
-        "unknown"
-    }
+    smd_core::services::emulator::patch_error_class(error)
 }
 
 pub fn emu_outcome(success: usize, total: usize) -> &'static str {

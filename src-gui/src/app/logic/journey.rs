@@ -25,7 +25,7 @@ pub struct Journey {
     active: bool,
     screen: Option<Screen>,
     visits: HashMap<String, u32>,
-    last_click: Option<(String, Instant, u32)>,
+    last_click: Option<(String, Option<egui::Pos2>, Instant, u32)>,
     clicked: bool,
     hidden: bool,
 }
@@ -150,6 +150,7 @@ fn check_screen(app: &mut App) {
         return;
     }
     finish(app, &name);
+    app.state.journey.last_click = None;
     let screen = new_screen(app, name);
     app.state.journey.screen = Some(screen);
 }
@@ -161,14 +162,17 @@ fn record(app: &mut App, name: &str, interactive: bool) {
     check_screen(app);
     let name = journey_label(name);
     let now = Instant::now();
+    let pointer = app.ctx.input(|i| i.pointer.interact_pos());
     let repeated = match &mut app.state.journey.last_click {
-        Some((last, at, count)) if *last == name && now.duration_since(*at).as_millis() < 800 => {
+        Some((last, pos, at, count)) if *last == name
+            && pos.zip(pointer).is_some_and(|(a, b)| a.distance(b) <= 6.0)
+            && now.duration_since(*at).as_millis() < 800 => {
             *count += 1;
             *at = now;
             *count == 3
         }
         other => {
-            *other = Some((name.clone(), now, 1));
+            *other = Some((name.clone(), pointer, now, 1));
             false
         }
     };
@@ -212,6 +216,7 @@ pub fn stop_journey(app: &mut App) {
     }
     finish(app, "off");
     app.state.journey.active = false;
+    app.state.journey.last_click = None;
 }
 
 pub fn exit(app: &mut App) {

@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use serde_json::{json, Value};
 
 use super::util::{capitalize, escape_html, file_name, format_bytes, icon, opt_str, str_of, ICON_CHECK, ICON_REFRESH, ICON_UPLOAD};
-use super::{account, download_control, progress, queue, steps, telemetry, ui};
+use super::{account, download_control, journey, progress, queue, steps, telemetry, ui};
 use crate::app::state::{Depot, ParsedData};
 use crate::app::App;
 use crate::dom::{el, Dom};
@@ -925,7 +925,7 @@ pub fn run_download(app: &mut App, config: Value, depots: Vec<Value>, from_queue
         if let Some(entry) = pending {
             let _ = tasks.invoke_raw("record_history_entry", json!({ "entry": entry })).await;
         }
-        let start_config = config.clone();
+        let mut start_config = config.clone();
         let started = tasks
             .ask(move |app| {
                 let (engine, source_count) = match &settings {
@@ -950,15 +950,15 @@ pub fn run_download(app: &mut App, config: Value, depots: Vec<Value>, from_queue
                 app.state.dl_stage = Some("starting".to_string());
                 app.state.dl_depot_count = Some(depots.len());
                 progress::connect_progress_listener(app);
+                app.state.dl_nonce.clone()
             })
             .await;
-        if started.is_none() {
-            return;
-        }
+        let Some(nonce) = started else { return };
+        start_config["telemetryJob"] = json!(nonce);
         let result = tasks.invoke::<Value>("start_download", json!({ "config": start_config })).await;
         tasks.post(move |app| match result {
             Ok(result) => {
-                if app.state.job_id.is_none() {
+                if app.state.progress_listening && app.state.job_id.is_none() {
                     app.state.job_id = opt_str(&result, "jobId");
                 }
                 app.state.download_dir = opt_str(&result, "downloadDir");
@@ -966,21 +966,14 @@ pub fn run_download(app: &mut App, config: Value, depots: Vec<Value>, from_queue
             Err(error) => {
                 let shown = error.clone();
                 progress::append_terminal_text(app, "error", move |i18n| tr!(i18n, "progress.errorLine", message = i18n.localize_error(&shown)));
-                let props = telemetry::merged([
-                    json!({ "success": false }),
-                    telemetry::job_context(app),
-                    json!({
-                        "outcome": "failed",
-                        "depots_total": app.state.dl_depot_count.unwrap_or(0),
-                        "depots_ok": 0,
-                        "duration_bucket": telemetry::elapsed_bucket(app),
-                        "engine": app.state.current_engine.clone().unwrap_or_else(|| "native".to_string()),
-                        "err_key": telemetry::error_key_or_unmatched(&error),
-                    }),
-                    telemetry::classify_start_failure(&error),
-                ]);
+                let props = telemetry::start_failure(app, &error);
+                let advice = smd_core::services::diag::advice_for_diag(&props);
                 app.emit_event("download_completed", props);
                 progress::show_completion(app, false, move |i18n| i18n.localize_error(&error));
+                if let Some(advice) = advice {
+                    progress::show_failure_advice(app, &advice.to_json());
+                }
+                progress::cleanup_progress_listener(app);
                 queue::queue_after_download(app, "failed");
             }
         });
@@ -1129,7 +1122,10 @@ fn fill_depot_list(app: &mut App, dom: &mut Dom<'_>) {
                     dom.markup(&header);
                     dom.markup(&manifest_line);
                     dom.el("div.depot-item__manifest-row", |dom| {
-                        dom.input_with(el("input.custom-manifest-input[type=text]"), &mut custom, &placeholder, false);
+                        let input = dom.input_with(el("input.custom-manifest-input[type=text]"), &mut custom, &placeholder, false);
+                        if input.clicked_by(egui::PointerButton::Primary) {
+                            action = Some("input");
+                        }
                         let fetch = el("button.depot-manifest-action.depot-manifest-fetch-btn").title(fetch_title.clone()).class_if("depot-manifest-action--loading", fetching).state(crate::style::selector::DISABLED, fetching);
                         if dom.button(fetch, |dom| dom.icon("svg.btn-icon", crate::icons::by_name(ICON_REFRESH).expect("icon"))).clicked() && !fetching {
                             action = Some("fetch");
@@ -1151,9 +1147,19 @@ fn fill_depot_list(app: &mut App, dom: &mut Dom<'_>) {
             app.state.depot_custom.insert(id.clone(), custom);
         }
         match action {
-            Some("fetch") => fetch_latest_manifest_for_depot(app, id),
-            Some("upload") => handle_depot_manifest_file(app, id),
-            _ if clicked => toggle_depot(app, &id),
+            Some("fetch") => {
+                journey::click(app, "depot-fetch");
+                fetch_latest_manifest_for_depot(app, id);
+            }
+            Some("upload") => {
+                journey::click(app, "depot-upload");
+                handle_depot_manifest_file(app, id);
+            }
+            Some("input") => journey::click(app, "depot-manifest-input"),
+            _ if clicked => {
+                journey::click(app, "depot-toggle");
+                toggle_depot(app, &id);
+            }
             _ => {}
         }
     }

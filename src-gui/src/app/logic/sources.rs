@@ -22,8 +22,10 @@ pub fn validate_source_url(raw: &str) -> Option<&'static str> {
 
 pub fn refresh_sources_ui(app: &mut App) {
     app.tasks.call("get_settings", Value::Null, |app, settings: Result<Value, String>| {
-        let saved = settings.map(|s| sources_of(&s)).unwrap_or_default();
-        let empty = saved.is_empty();
+        let Ok(settings) = settings else { return };
+        let saved = sources_of(&settings);
+        let empty = saved.is_empty() && !["hubcap_api_key", "ryuu_api_key"].iter()
+            .any(|key| settings[*key].as_str().is_some_and(|value| !value.trim().is_empty()));
         app.ui.set_hidden("sources-empty-state", !empty);
         app.ui.set_hidden("search-input-block", empty);
         if app.state.pending_sources.is_none() {

@@ -83,8 +83,12 @@
     "noGamesFound": "Keine Spiele gefunden. Probier die App-ID aus dem Steam-Store-Link des Spiels.",
     "sourceFallback": "Quelle",
     "invalidAppId": "Bitte gib eine gültige App-ID ein",
+    "incompleteTitle": "Prüfung der Depot-Quellen unvollständig",
+    "incompleteText": "Versuch es gleich noch einmal. Falls die Prüfung weiter fehlschlägt, prüfe die Quellen und den Proxy in den Einstellungen.",
+    "accessDeniedTitle": "Eine Depot-Quelle hat den Zugriff verweigert",
+    "accessDeniedText": "Prüfe in den Einstellungen die Adresse der Quelle und die Zugangsdaten. Starte dann die Suche erneut.",
     "noResultsTitle": "App {appId} ist in deinen Depot-Quellen nicht dabei",
-    "noResultsText": "Keine deiner Quellen hat Dateien für dieses Spiel. Füge eine weitere Quelle hinzu, trag unter Quellen einen Hubcap- oder Ryuu-Key ein oder nimm eine .lua- oder .st-Datei.",
+    "noResultsText": "Prüfe, ob die App-ID zum Spiel oder zu einem DLC gehört. Du kannst die Quellen in den Einstellungen prüfen oder eine passende .lua- oder .st-Datei öffnen.",
     "manageSources": "Quellen verwalten",
     "useUpload": "Stattdessen Datei hochladen",
     "noSourceAlt": "Keine Quelle zur Hand? Mit einer .lua- oder .st-Datei geht es auch ohne."
@@ -271,7 +275,7 @@
       "lead": "Wir würden gern <strong>anonyme</strong> Nutzungsstatistiken erheben, damit wir wissen, welche Features wir ausbauen sollen.",
       "collectTitle": "Wir erheben",
       "collectItem1": "App-Version, Betriebssystem, Architektur",
-      "collectItem2": "Welche Features genutzt werden (nur Zähler)",
+      "collectItem2": "Funktionsnutzung und grobe Geschwindigkeitsbereiche bei Downloads",
       "collectItem3": "Eine zufällige Installations-ID (nicht an dich gebunden)",
       "collectItem4": "Warum ein Download oder ein Emulator-Patch fehlgeschlagen ist — welcher Schritt und welche Art von Fehler, aus einer festen Liste von Bezeichnern",
       "neverTitle": "Wir erheben niemals",
@@ -433,8 +437,8 @@
     "applyError": "Patch konnte nicht angewendet werden: {message}",
     "applyCancelled": "Patch vor dem Emulator-Download abgebrochen.",
     "applyReasonUnknown": "kein Grund gemeldet",
-    "avBlockedTitle": "Dein Antivirus scheint gbe_fork zu blockieren.",
-    "avBlockedHint": "Windows Defender (oder ein anderer Virenschutz) hat das Emulator-Archiv beim Entpacken in Quarantäne verschoben. Erlaube es in deinem Virenschutz (Windows-Sicherheit → Viren- & Bedrohungsschutz → Schutzverlauf) und versuch es dann erneut. Dafür können Administratorrechte nötig sein; wenn du den Virenschutz auf diesem PC nicht ändern darfst, lässt sich der Emulator hier nicht nutzen.",
+    "avBlockedTitle": "Sicherheitssoftware hat das Entpacken blockiert",
+    "avBlockedHint": "Das Archiv ließ sich nicht entpacken. Prüfe die Sicherheitsmeldung und die Herkunft der Datei, bevor du fortfährst. Lass den Schutz aktiviert.",
     "avBlockedRetry": "Erneut versuchen",
     "achievementWatcherHint": "Tipp: <a href=\"https://github.com/Shirowwww/Achievement-Watcher-Next\" target=\"_blank\" rel=\"noopener\" class=\"link\">Achievement Watcher Next</a> zeigt eine Benachrichtigung, wenn du in einem Spiel mit Emulator einen Erfolg freischaltest (Windows und Linux). Es führt das ursprüngliche Achievement Watcher fort, das nicht mehr weiterentwickelt wird.",
     "hintDownload": "Die Emulator-Werkzeuge konnten nicht von GitHub geladen werden. Prüfe deine Internetverbindung und versuch es später noch einmal, GitHub begrenzt, wie oft man dort anfragen darf. Die Standalone-ZIP-Version enthält diese Dateien bereits und braucht diesen Download nicht.",
@@ -1380,6 +1384,10 @@
     "later": "Erst mal umsehen"
   },
   "advice": {
+    "invalid_selection": {
+      "title": "Ausgewählte IDs prüfen",
+      "text": "Prüfe App-ID, Depot-ID und Manifest-ID in deiner Datei. Wähle Depots mit fehlenden oder ungültigen IDs vor dem nächsten Versuch ab."
+    },
     "no_api_key": {
       "title": "Manifest nicht verfügbar",
       "text": "Prüfe die gewählte Manifest-ID in Schritt 2. Für den optionalen ManifestHub-Dienst ist kein API-Key hinterlegt."

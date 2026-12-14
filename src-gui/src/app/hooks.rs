@@ -64,6 +64,9 @@ impl App {
     }
 
     pub(crate) fn input_events(&mut self, id: &str, response: &Response) {
+        if response.clicked_by(egui::PointerButton::Primary) {
+            logic::journey::click(self, id);
+        }
         if self.ui.take_focus(id) {
             response.request_focus();
         }
