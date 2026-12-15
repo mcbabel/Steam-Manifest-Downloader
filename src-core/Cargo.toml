@@ -1,6 +1,6 @@
 [package]
 name = "smd-core"
-version = "2.0.0"
+version = "2.0.1"
 edition = "2021"
 license = "GPL-2.0-or-later"
 description = "Frontend-agnostic download pipeline and services shared by the GUI and the TUI"
@@ -30,6 +30,7 @@ crc32fast = "1"
 steam-vent = { path = "vendor/steam-vent" }
 steam-vent-proto = { package = "aurelia-steam-vent-proto", version = "=0.6.1" }
 vdf-reader = "0.3"
+logos = "0.16"
 aes = "0.9"
 cbc = "0.2"
 ecb = "0.2"

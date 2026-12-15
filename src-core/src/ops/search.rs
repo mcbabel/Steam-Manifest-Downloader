@@ -204,7 +204,7 @@ pub async fn fetch_latest_manifest_ids(
         .filter_map(|d| d.manifest_gid.map(|g| (d.depot_id, g)))
         .collect();
     if manifests.is_empty() {
-        return Err(format!("no public manifests listed for app {}", app_id));
+        return Err(format!("No public manifests are available for app {}.", app_id));
     }
     Ok(LatestManifests { manifests, source: "steamcmd".to_string() })
 }

@@ -394,6 +394,8 @@ impl App {
         d.fetching = true;
         d.status = Some((Tone::Busy, t("depots.fetchingLatest")));
         let depot_id = d.depot_id.clone();
+        let previous = d.custom_manifest.trimmed();
+        let file = d.uploaded_manifest.clone();
         let core = self.core.clone();
         let dir = self.data_dir.clone();
         self.spawn(async move {
@@ -401,13 +403,28 @@ impl App {
                 smd_core::ops::search::fetch_latest_manifest_id(&core, &dir, &app_id, &depot_id)
                     .await;
             apply(move |app| {
+                if app.wiz.main_app_id().as_deref() != Some(&app_id) {
+                    return;
+                }
                 if let Some(d) = app
                     .wiz
                     .parsed
                     .as_mut()
                     .and_then(|p| p.depots.iter_mut().find(|d| d.depot_id == depot_id))
                 {
+                    if !d.fetching {
+                        return;
+                    }
                     d.fetching = false;
+                    if d.uploaded_manifest != file {
+                        return;
+                    }
+                    if d.custom_manifest.trimmed() != previous {
+                        d.status = None;
+                        return;
+                    }
+                } else {
+                    return;
                 }
                 app.emit("manifest_tool", Some(match &r {
                     Ok(res) => serde_json::json!({ "action": "fetch_latest", "ok": true, "source": if res.source == "steam" { "steam" } else { "fallback" } }),
@@ -434,7 +451,7 @@ impl App {
                     Err(e) => {
                         d.status = Some((
                             Tone::Error,
-                            tf("depots.fetchLatestError", &[("message", &e)]),
+                            tf("depots.fetchLatestError", &[("message", &i18n::localize_error(&e))]),
                         ))
                     }
                 }
@@ -626,6 +643,10 @@ impl App {
             branch_password,
             use_account,
         };
+        if let Err(error) = config.validate_manifests(config.uses_account()) {
+            self.toast(Tone::Error, error);
+            return None;
+        }
         let ids: Vec<String> = config.depots.iter().map(|d| d.depot_id.clone()).collect();
         Some((config, ids, native))
     }
@@ -1397,6 +1418,33 @@ mod tests {
         assert!(matches!(row.double, Some(Action::ToggleDepot(3))));
     }
 
+    #[tokio::test]
+    async fn imported_depots_can_be_corrected_without_overwriting_local_choices() {
+        let dir = std::env::temp_dir().join(format!("smd-selection-{}", uuid::Uuid::new_v4()));
+        let (mut app, _rx) = App::new(dir.clone()).await;
+        app.telemetry = None;
+        app.wiz.parsed = Some(crate::app::state::Parsed {
+            main_app_id: "10".into(),
+            depots: ["11", "12", "13"].map(|id| DepotRow::new(
+                id.into(), None, Some("ab".repeat(32)), None,
+            )).to_vec(),
+            ..Default::default()
+        });
+        app.wiz.selected.insert("11".into());
+        assert!(app.build_download().is_none());
+        assert!(app.toast.as_ref().unwrap().1.contains("11"));
+        app.wiz.parsed.as_mut().unwrap().depots[1].custom_manifest.set("456");
+        app.set_depot_manifest(2, "13_789.manifest".into());
+        let latest = [("11".into(), "123".into()), ("12".into(), "222".into()), ("13".into(), "333".into())].into();
+        assert_eq!(app.apply_latest(&latest, "button", "steam"), 1);
+        assert_eq!(app.apply_latest(&latest, "button", "steam"), 0);
+        app.wiz.selected.extend(["12".to_string(), "13".to_string()]);
+        let (cfg, _, _) = app.build_download().unwrap();
+        let ids: Vec<_> = cfg.depots.iter().map(|d| d.custom_manifest_id.as_deref().unwrap()).collect();
+        assert_eq!(ids, ["123", "456", "789"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn parses_manifest_filenames() {
         assert_eq!(
@@ -1409,18 +1457,25 @@ mod tests {
 }
 
 impl App {
-    pub(super) fn apply_latest(&mut self, latest: &std::collections::HashMap<String, String>, origin: &str) -> usize {
+    pub(super) fn apply_latest(&mut self, latest: &std::collections::HashMap<String, String>, origin: &str, source: &str) -> usize {
         let mut changed = 0;
+        let mut matched = 0;
+        let total = self.wiz.parsed.as_ref().map_or(0, |p| p.depots.len());
         if let Some(parsed) = self.wiz.parsed.as_mut() {
             for d in parsed.depots.iter_mut() {
                 let Some(gid) = latest.get(&d.depot_id) else { continue };
+                matched += 1;
                 let ours = d.latest.as_deref().is_some_and(|v| v == d.custom_manifest.trimmed());
                 if d.uploaded_manifest.is_some() || (!d.custom_manifest.is_empty() && !ours) {
+                    continue;
+                }
+                if ours && d.custom_manifest.trimmed() == *gid && *gid != d.manifest_id {
                     continue;
                 }
                 if *gid == d.manifest_id {
                     if ours {
                         d.custom_manifest.set(String::new());
+                        changed += 1;
                     }
                     d.latest = None;
                     continue;
@@ -1430,23 +1485,19 @@ impl App {
                 changed += 1;
             }
         }
-        let note = if changed > 0 { tf("select.latestApplied", &[("count", &changed)]) } else { t("select.latestNone") };
+        let none = if matched == 0 { "select.latestNoMatch" } else { "select.latestNone" };
+        let note = if changed > 0 { tf("select.latestApplied", &[("count", &changed)]) } else { t(none) };
         self.wiz.latest_note = Some(note);
         if origin == "button" {
             if changed > 0 {
                 self.toast(Tone::Success, tf("select.latestAppliedShort", &[("count", &changed)]));
             } else {
-                self.toast(Tone::Info, t("select.latestNone"));
+                self.toast(Tone::Info, t(none));
             }
         }
         self.emit(
             "manifest_tool",
-            Some(serde_json::json!({
-                "action": "fetch_latest_all",
-                "ok": true,
-                "origin": origin,
-                "changed": smd_core::services::diag::count_bucket(changed),
-            })),
+            Some(smd_core::services::diag::manifest_refresh(origin, source, matched, total, changed)),
         );
         changed
     }
@@ -1464,7 +1515,7 @@ impl App {
             .values()
             .filter_map(|d| d.manifest_gid.clone().map(|g| (d.depot_id.clone(), g)))
             .collect();
-        self.apply_latest(&latest, origin);
+        self.apply_latest(&latest, origin, "steam");
     }
 
     pub(super) fn fetch_latest_all(&mut self) {
@@ -1479,14 +1530,17 @@ impl App {
             let r = smd_core::ops::search::fetch_latest_manifest_ids(&core, &dir, &app_id).await;
             apply(move |app| {
                 app.wiz.latest_busy = false;
+                if app.wiz.main_app_id().as_deref() != Some(&app_id) {
+                    return;
+                }
                 match r {
                     Ok(res) => {
-                        app.apply_latest(&res.manifests, "button");
+                        app.apply_latest(&res.manifests, "button", &res.source);
                     }
                     Err(e) => {
                         let key = i18n::error_key(&e).unwrap_or_else(|| "unmatched".into());
                         app.wiz.latest_note = Some(tf("depots.fetchLatestError", &[("message", &i18n::localize_error(&e))]));
-                        app.emit("manifest_tool", Some(serde_json::json!({ "action": "fetch_latest_all", "ok": false, "key": key })));
+                        app.emit("manifest_tool", Some(serde_json::json!({ "action": "fetch_latest_all", "origin": "button", "ok": false, "key": key })));
                     }
                 }
             })

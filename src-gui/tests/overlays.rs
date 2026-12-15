@@ -16,11 +16,15 @@ impl Backend for Offline {
 }
 
 fn app(ctx: &Context) -> App {
+    app_with_backend(ctx, Arc::new(Offline))
+}
+
+fn app_with_backend(ctx: &Context, backend: Arc<dyn Backend>) -> App {
     let runtime = tokio::runtime::Handle::current();
     App::new(
         ctx,
         Boot {
-            backend: Arc::new(Offline),
+            backend,
             events: Events::channel().1,
             settings: json!({"language":"de", "telemetry_consent":"declined"}),
             store: LocalStore::memory(),
@@ -357,4 +361,85 @@ async fn a_failed_search_clears_automatic_history_selection() {
         .layout
         .iter()
         .any(|r| r.text.as_deref() == Some(app.t("advice.rate_limited.title"))));
+}
+
+#[tokio::test]
+async fn manifest_refresh_preserves_manual_choices_and_ignores_stale_replies() {
+    use logic::select::{
+        collect_depot_configs, fetch_latest_manifest_for_depot, fetch_latest_manifests_for_all,
+    };
+    use smd_gui::app::state::{Depot, ParsedData};
+
+    struct Refresh;
+    impl Backend for Refresh {
+        fn invoke(&self, name: &str, _: Value) -> BoxFuture<Reply> {
+            match name {
+                "fetch_latest_manifest_ids" => Box::pin(async {
+                    Ok(json!({"source":"steam","manifests":{"11":"123","12":"456","13":"789"}}))
+                }),
+                "fetch_latest_manifest_id" => {
+                    Box::pin(async { Ok(json!({"source":"steam","manifestId":"999"})) })
+                }
+                _ => Box::pin(std::future::pending()),
+            }
+        }
+    }
+
+    let ctx = Context::default();
+    let mut app = app_with_backend(&ctx, Arc::new(Refresh));
+    let mut data = ParsedData {
+        main_app_id: "10".into(),
+        depots: ["11", "12", "13"]
+            .map(|id| Depot {
+                depot_id: id.into(),
+                manifest_id: "N/A".into(),
+                ..Default::default()
+            })
+            .to_vec(),
+        ..Default::default()
+    };
+    app.state.set_parsed(Some(data.clone()));
+    assert!(collect_depot_configs(&mut app, &data.depots, None).is_none());
+    app.state.depot_custom.insert("12".into(), "321".into());
+    app.state
+        .depot_manifests
+        .insert("13".into(), ("13_333.manifest".into(), "local".into()));
+    fetch_latest_manifests_for_all(&mut app);
+    tokio::task::yield_now().await;
+    frame(&ctx, &mut app, 950.0);
+    let list = collect_depot_configs(&mut app, &data.depots, None).unwrap();
+    assert_eq!(list[0]["customManifestId"], "123");
+    assert_eq!(list[1]["customManifestId"], "321");
+    assert_eq!(list[2]["customManifestId"], "333");
+
+    fetch_latest_manifests_for_all(&mut app);
+    tokio::task::yield_now().await;
+    frame(&ctx, &mut app, 950.0);
+    assert_eq!(
+        app.ui.text("latest-manifests-note"),
+        Some(app.t("select.latestNone"))
+    );
+    fetch_latest_manifest_for_depot(&mut app, "11".into());
+    app.state.depot_custom.insert("11".into(), "111".into());
+    tokio::task::yield_now().await;
+    frame(&ctx, &mut app, 950.0);
+    assert_eq!(app.state.depot_custom["11"], "111");
+    assert!(!app.state.depot_fetching.contains("11"));
+
+    app.state.depot_custom.clear();
+    fetch_latest_manifests_for_all(&mut app);
+    data.depots.truncate(1);
+    app.state.set_parsed(Some(data.clone()));
+    tokio::task::yield_now().await;
+    frame(&ctx, &mut app, 950.0);
+    assert!(app.state.depot_custom.is_empty());
+    data.depots[0].depot_id = "14".into();
+    app.state.set_parsed(Some(data));
+    fetch_latest_manifests_for_all(&mut app);
+    tokio::task::yield_now().await;
+    frame(&ctx, &mut app, 950.0);
+    assert_eq!(
+        app.ui.text("latest-manifests-note"),
+        Some(app.t("select.latestNoMatch"))
+    );
 }

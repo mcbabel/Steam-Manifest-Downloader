@@ -571,6 +571,7 @@ impl App {
         self.wiz.depot_offset = 0;
         self.wiz.depot_filter.clear();
         self.wiz.show_selected_only = false;
+        self.wiz.latest_note = None;
         self.wiz.depot_meta.clear();
         self.wiz.depot_pics.clear();
         self.wiz.mh_hint = None;

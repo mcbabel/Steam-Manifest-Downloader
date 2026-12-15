@@ -5941,7 +5941,7 @@ checksum = "f9395f0f0eee849a9b707b2f06bb92a6a422090e2123bb2ef8e87a0e61892a8e"
 
 [[package]]
 name = "smd-core"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "aes 0.9.4",
  "aurelia-steam-vent-proto",
@@ -5959,6 +5959,7 @@ dependencies = [
  "hex",
  "keyring",
  "libc",
+ "logos",
  "lzma-rs",
  "protobuf",
  "qrcode",
@@ -5983,7 +5984,7 @@ dependencies = [
 
 [[package]]
 name = "smd-gui"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "chrono",
  "dirs",
@@ -6015,7 +6016,7 @@ dependencies = [
 
 [[package]]
 name = "smd-tui"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "chrono",
  "clap",

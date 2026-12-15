@@ -122,6 +122,30 @@ pub struct DepotConfig {
     pub display_name: Option<String>,
 }
 
+pub fn validate_manifest_id(depot: &str, base: &str, custom: Option<&str>, resolve_from_account: bool) -> Result<(), String> {
+    if resolve_from_account && custom.is_none() {
+        return Ok(());
+    }
+    let id = custom.unwrap_or(base);
+    if id.is_empty() || id == "N/A" {
+        return Err(format!("Missing manifest ID for depot {}. Fetch the latest manifest, enter an ID or deselect this depot.", depot));
+    }
+    if !crate::services::steam_manifest::valid_id(id) {
+        return Err(format!("Invalid manifest ID for depot {}. Enter a positive numeric ID or deselect this depot.", depot));
+    }
+    Ok(())
+}
+
+impl DownloadConfig {
+    pub fn validate_manifests(&self, resolve_from_account: bool) -> Result<(), String> {
+        for d in &self.depots {
+            validate_manifest_id(&d.depot_id, &d.manifest_id, d.custom_manifest_id.as_deref(),
+                resolve_from_account && d.uploaded_manifest_path.is_none())?;
+        }
+        Ok(())
+    }
+}
+
 fn validate_download_ids(config: &DownloadConfig) -> Result<(), String> {
     if config.depots.is_empty() {
         return Err("No depots selected".into());
@@ -142,7 +166,7 @@ fn validate_download_ids(config: &DownloadConfig) -> Result<(), String> {
         })?;
     }
 
-    Ok(())
+    config.validate_manifests(config.uses_account())
 }
 
 pub async fn start_download(
@@ -490,6 +514,8 @@ async fn prepare_account_download(
     if !missing.is_empty() {
         return Err(BranchError::NoBuild(missing).to_string());
     }
+
+    config.validate_manifests(false)?;
 
     for depot in config.depots.iter_mut() {
         let known = depot.depot_key.is_some()
@@ -2509,6 +2535,29 @@ mod native_depot_prepare_tests {
             assert!(!manifest_can_help(error), "{error}");
         }
         assert!(manifest_can_help("Manifest not found: 481_77.manifest (HTTP 404 Not Found)"));
+    }
+
+    #[test]
+    fn validate_the_effective_manifest_before_starting_a_job() {
+        let mut cfg: DownloadConfig = serde_json::from_value(serde_json::json!({
+            "mainAppId":"10","selectedDepots":[{"depotId":"11","manifestId":"N/A"}]
+        })).unwrap();
+        let err = validate_download_ids(&cfg).unwrap_err();
+        assert_eq!(diag::start_failure(&err)["fail_class"], "invalid_manifest_id");
+        cfg.use_account = true;
+        assert!(validate_download_ids(&cfg).is_ok());
+        assert!(cfg.validate_manifests(false).is_err());
+        cfg.depots[0].uploaded_manifest_path = Some("local.manifest".into());
+        assert!(validate_download_ids(&cfg).is_err());
+        cfg.depots[0].custom_manifest_id = Some(u64::MAX.to_string());
+        assert!(validate_download_ids(&cfg).is_ok());
+        cfg.use_account = false;
+        assert!(validate_download_ids(&cfg).is_ok());
+        cfg.depots[0].manifest_id = "123".into();
+        for bad in ["0", "", "N/A", "18446744073709551616", "+12", "12/34"] {
+            cfg.depots[0].custom_manifest_id = Some(bad.into());
+            assert!(validate_download_ids(&cfg).is_err());
+        }
     }
 
     #[test]

@@ -134,6 +134,7 @@ pub fn show_selection_step(app: &mut App) {
     }
 
     app.ui.hide("latest-manifests-note");
+    app.ui.set_disabled("btn-latest-manifests", false);
     app.state.selected_depots.clear();
     account::init_branch_section(app);
     cancel_auto_start(app);
@@ -151,6 +152,7 @@ pub fn show_selection_step(app: &mut App) {
     app.state.depot_latest.clear();
     app.state.depot_status.clear();
     app.state.depot_fetching.clear();
+    app.state.depot_status_timer.clear();
     app.state.depot_empty_note.clear();
     app.state.depot_nokey_removed.clear();
     app.state.depot_tags.clear();
@@ -183,7 +185,11 @@ pub fn show_selection_step(app: &mut App) {
 }
 
 fn fetch_depot_metadata_async(app: &mut App, app_id: String) {
-    app.tasks.call("fetch_depot_metadata", json!({ "appId": app_id }), |app, depots: Result<Vec<Value>, String>| {
+    let serial = app.state.parsed_serial;
+    app.tasks.call("fetch_depot_metadata", json!({ "appId": app_id }), move |app, depots: Result<Vec<Value>, String>| {
+        if app.state.parsed_serial != serial {
+            return;
+        }
         for info in depots.unwrap_or_default() {
             render_depot_tags(app, &info);
         }
@@ -191,8 +197,11 @@ fn fetch_depot_metadata_async(app: &mut App, app_id: String) {
 }
 
 fn fetch_depot_names_from_steam(app: &mut App, app_id: String) {
-    let asked = app_id.clone();
+    let serial = app.state.parsed_serial;
     app.tasks.call("fetch_depot_metadata_steam", json!({ "appId": app_id }), move |app, depots: Result<Vec<Value>, String>| {
+        if app.state.parsed_serial != serial {
+            return;
+        }
         let depots = match depots {
             Ok(depots) => depots,
             Err(_) => {
@@ -200,9 +209,6 @@ fn fetch_depot_names_from_steam(app: &mut App, app_id: String) {
                 return;
             }
         };
-        if app.state.parsed_data.as_ref().map(|data| data.main_app_id.as_str()) != Some(asked.as_str()) {
-            return;
-        }
         app.state.depot_pics_info.clear();
         for meta in &depots {
             let id = str_of(meta, "depotId");
@@ -254,12 +260,14 @@ fn latest_from_pics(depots: &[Value]) -> HashMap<String, String> {
     depots.iter().filter_map(|d| Some((opt_str(d, "depotId")?, opt_str(d, "manifestGid")?))).collect()
 }
 
-fn apply_latest_manifests(app: &mut App, latest: &HashMap<String, String>, origin: &str) -> usize {
+fn apply_latest_manifests(app: &mut App, latest: &HashMap<String, String>, origin: &str, source: &str) -> usize {
     let Some(data) = app.state.parsed_data.clone() else { return 0 };
     let mut changed = 0;
+    let mut matched = 0;
     for depot in &data.depots {
         let id = &depot.depot_id;
         let Some(gid) = latest.get(id) else { continue };
+        matched += 1;
         if app.state.depot_manifests.contains_key(id) {
             continue;
         }
@@ -268,9 +276,14 @@ fn apply_latest_manifests(app: &mut App, latest: &HashMap<String, String>, origi
         if !current.is_empty() && !was_latest {
             continue;
         }
+        if was_latest && current == *gid && *gid != depot.manifest_id {
+            continue;
+        }
         if *gid == depot.manifest_id {
             if was_latest {
                 app.state.depot_custom.remove(id);
+                app.state.depot_latest.remove(id);
+                changed += 1;
             }
             continue;
         }
@@ -278,49 +291,58 @@ fn apply_latest_manifests(app: &mut App, latest: &HashMap<String, String>, origi
         app.state.depot_latest.insert(id.clone());
         changed += 1;
     }
-    app.ui.set_text_with(&app.i18n, "latest-manifests-note", move |i18n| if changed > 0 { tr!(i18n, "select.latestApplied", count = changed) } else { tr!(i18n, "select.latestNone") });
+    let none = if matched == 0 { "select.latestNoMatch" } else { "select.latestNone" };
+    app.ui.set_text_with(&app.i18n, "latest-manifests-note", move |i18n| if changed > 0 { tr!(i18n, "select.latestApplied", count = changed) } else { i18n.t(none).to_string() });
     app.ui.show("latest-manifests-note");
     if origin == "button" {
-        let text = if changed > 0 { t!(app, "select.latestAppliedShort", count = changed) } else { t!(app, "select.latestNone") };
+        let text = if changed > 0 { t!(app, "select.latestAppliedShort", count = changed) } else { app.i18n.t(none).to_string() };
         ui::show_toast(app, text, if changed > 0 { "success" } else { "info" }, 4000);
     }
-    app.emit_event("manifest_tool", json!({ "action": "fetch_latest_all", "ok": true, "origin": origin, "changed": telemetry::count_bucket(changed) }));
+    app.emit_event("manifest_tool", smd_core::services::diag::manifest_refresh(origin, source, matched, data.depots.len(), changed));
     changed
 }
 
 fn maybe_fill_latest_manifests(app: &mut App, depots: Vec<Value>) {
+    let serial = app.state.parsed_serial;
     app.tasks.call("get_settings", Value::Null, move |app, settings: Result<Value, String>| {
+        if app.state.parsed_serial != serial {
+            return;
+        }
         let settings = settings.unwrap_or(Value::Null);
         let wanted = app.state.latest_on_select || settings["latest_manifests"].as_bool().unwrap_or(false);
         let origin = if app.state.latest_on_select { "update" } else { "setting" };
         app.state.latest_on_select = false;
         if wanted {
-            apply_latest_manifests(app, &latest_from_pics(&depots), origin);
+            apply_latest_manifests(app, &latest_from_pics(&depots), origin, "steam");
         }
         maybe_auto_select_depots(app, depots, settings);
     });
 }
 
 pub fn fetch_latest_manifests_for_all(app: &mut App) {
-    let Some(data) = app.state.parsed_data.clone() else { return };
+    let Some(data) = app.state.parsed_data.as_ref() else { return };
+    let serial = app.state.parsed_serial;
     app.ui.set_disabled("btn-latest-manifests", true);
-    app.tasks.call("fetch_latest_manifest_ids", json!({ "appId": data.main_app_id }), |app, result: Result<Value, String>| {
+    app.tasks.call("fetch_latest_manifest_ids", json!({ "appId": data.main_app_id }), move |app, result: Result<Value, String>| {
+        if app.state.parsed_serial != serial {
+            return;
+        }
+        app.ui.set_disabled("btn-latest-manifests", false);
         match result {
             Ok(result) => {
                 let latest: HashMap<String, String> = result["manifests"]
                     .as_object()
                     .map(|map| map.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string()))?))).collect())
                     .unwrap_or_default();
-                apply_latest_manifests(app, &latest, "button");
+                apply_latest_manifests(app, &latest, "button", &str_of(&result, "source"));
             }
             Err(error) => {
                 let shown = error.clone();
                 app.ui.set_text_with(&app.i18n, "latest-manifests-note", move |i18n| tr!(i18n, "depots.fetchLatestError", message = i18n.localize_error(&shown)));
                 app.ui.show("latest-manifests-note");
-                app.emit_event("manifest_tool", json!({ "action": "fetch_latest_all", "ok": false, "key": telemetry::error_key_or_unmatched(&error) }));
+                app.emit_event("manifest_tool", json!({ "action": "fetch_latest_all", "origin": "button", "ok": false, "key": telemetry::error_key_or_unmatched(&error) }));
             }
         }
-        app.ui.set_disabled("btn-latest-manifests", false);
     });
 }
 
@@ -786,7 +808,8 @@ pub fn update_download_button(app: &mut App) {
     });
 }
 
-pub fn collect_depot_configs(app: &App, selected: &[Depot], repair: Option<&Value>) -> Vec<Value> {
+pub fn collect_depot_configs(app: &mut App, selected: &[Depot], repair: Option<&Value>) -> Option<Vec<Value>> {
+    let from_account = account::uses_account(app);
     selected
         .iter()
         .map(|depot| {
@@ -810,7 +833,16 @@ pub fn collect_depot_configs(app: &App, selected: &[Depot], repair: Option<&Valu
                     }
                 }
             }
-            result
+            if let Err(error) = smd_core::ops::download::validate_manifest_id(
+                &depot.depot_id, &depot.manifest_id, result["customManifestId"].as_str(),
+                from_account && result["uploadedManifestPath"].is_null(),
+            ) {
+                telemetry::report_error(app, "select", Some(&error), None);
+                let text = app.i18n.localize_error(&error);
+                ui::show_toast(app, text, "error", 8000);
+                return None;
+            }
+            Some(result)
         })
         .collect()
 }
@@ -883,10 +915,10 @@ pub fn start_download(app: &mut App) {
         if !ok {
             return;
         }
-        let key = remember_download_inputs(app);
         let repair = progress::active_repair(app, &data.main_app_id);
+        let Some(depots) = collect_depot_configs(app, &selected, repair.as_ref()) else { return };
         app.state.repair_running = repair.is_some();
-        let depots = collect_depot_configs(app, &selected, repair.as_ref());
+        let key = remember_download_inputs(app);
         let config = build_download_config(app, &data, &depots, &key, repair.as_ref());
         run_download(app, config, depots, false);
     });
@@ -1000,10 +1032,24 @@ pub fn fetch_latest_manifest_for_depot(app: &mut App, depot_id: String) {
     let Some(app_id) = app.state.parsed_data.as_ref().map(|d| d.main_app_id.clone()).filter(|id| !id.is_empty()) else { return };
     app.state.timer_serial += 1;
     let token = app.state.timer_serial;
+    let serial = app.state.parsed_serial;
+    let previous = app.state.depot_custom.get(&depot_id).cloned();
+    let file = app.state.depot_manifests.get(&depot_id).cloned();
     app.state.depot_status_timer.insert(depot_id.clone(), token);
     app.state.depot_fetching.insert(depot_id.clone());
     app.state.depot_status.insert(depot_id.clone(), localized(|i18n| format!(r#"<span class="manifest-uploading">{}</span>"#, i18n.t("depots.fetchingLatest"))));
     app.tasks.call("fetch_latest_manifest_id", json!({ "appId": app_id, "depotId": depot_id.clone() }), move |app, result: Result<Value, String>| {
+        if serial != app.state.parsed_serial || app.state.depot_status_timer.get(&depot_id) != Some(&token) {
+            return;
+        }
+        app.state.depot_fetching.remove(&depot_id);
+        if app.state.depot_manifests.get(&depot_id) != file.as_ref() {
+            return;
+        }
+        if app.state.depot_custom.get(&depot_id) != previous.as_ref() {
+            app.state.depot_status.remove(&depot_id);
+            return;
+        }
         match result {
             Ok(result) => {
                 let manifest_id = str_of(&result, "manifestId");
@@ -1033,7 +1079,6 @@ pub fn fetch_latest_manifest_for_depot(app: &mut App, depot_id: String) {
                 );
             }
         }
-        app.state.depot_fetching.remove(&depot_id);
         let tasks = app.tasks.clone();
         app.tasks.spawn(async move {
             tasks.sleep(5000).await;

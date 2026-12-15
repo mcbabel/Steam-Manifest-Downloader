@@ -710,6 +710,7 @@ pub async fn download(dir: PathBuf, args: DownloadArgs) -> i32 {
             r = smd_core::ops::search::fetch_latest_manifest_ids(&core, &dir, &plan.app_id) => r,
             _ = stopped() => return 130,
         };
+        let origin = if args.latest { "cli" } else if args.update.is_some() { "update" } else { "setting" };
         match latest {
             Ok(l) => {
                 let current: Vec<(String, String)> = plan
@@ -725,13 +726,18 @@ pub async fn download(dir: PathBuf, args: DownloadArgs) -> i32 {
                         changed += 1;
                     }
                 }
+                let matched = current.iter().filter(|(id, _)| l.manifests.contains_key(id)).count();
+                cli_emit("manifest_tool", smd_core::services::diag::manifest_refresh(origin, &l.source, matched, current.len(), changed)).await;
                 if !args.json {
-                    errln!("{}", if changed > 0 { tf("select.latestApplied", &[("count", &changed)]) } else { t("select.latestNone") });
+                    let none = if matched == 0 { "select.latestNoMatch" } else { "select.latestNone" };
+                    errln!("{}", if changed > 0 { tf("select.latestApplied", &[("count", &changed)]) } else { t(none) });
                 }
             }
             Err(e) => {
+                let key = crate::i18n::error_key(&e).unwrap_or_else(|| "unmatched".into());
+                cli_emit("manifest_tool", serde_json::json!({"action":"fetch_latest_all","origin":origin,"ok":false,"key":key})).await;
                 if args.latest {
-                    errln!("{}", tf("depots.fetchLatestError", &[("message", &e)]));
+                    errln!("{}", tf("depots.fetchLatestError", &[("message", &crate::i18n::localize_error(&e))]));
                 }
             }
         }
@@ -976,6 +982,12 @@ pub async fn download(dir: PathBuf, args: DownloadArgs) -> i32 {
         branch_password: args.branch_password.clone(),
         use_account: args.uses_account(),
     };
+    if let Err(error) = config.validate_manifests(config.uses_account()) {
+        let key = crate::i18n::error_key(&error).unwrap_or_else(|| "unmatched".into());
+        cli_emit("error_shown", serde_json::json!({"area":"select","key":key})).await;
+        errln!("{}", tf("tui.cli.error", &[("message", &crate::i18n::localize_error(&error))]));
+        return 1;
+    }
     if let Some(server) = config.download_server.as_deref() {
         if let Err(e) = smd_core::services::cdn_servers::parse_override(server) {
             errln!("{}", tf("tui.cli.error", &[("message", &e)]));

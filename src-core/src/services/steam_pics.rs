@@ -58,27 +58,18 @@ pub async fn fetch_public_manifest_gid(
     app_id: u32,
     depot_id: u32,
 ) -> Result<String, String> {
-    call_with_retry(&session, 2, PICS_TIMEOUT, "Steam PICS query timed out after 20s", |conn| async move {
-        let vdf = pics_product_info_vdf(&conn, &[app_id]).await?;
-        let app_vdf = vdf
-            .get(&app_id)
-            .ok_or_else(|| format!("PICS returned no info for app {}", app_id))?;
-        let depot = depot_table(app_vdf, depot_id)?;
-        let manifests = depot
-            .get("manifests")
-            .and_then(as_table)
-            .ok_or_else(|| format!("Depot {} has no 'manifests' branch", depot_id))?;
-        let public = manifests
-            .get("public")
-            .and_then(as_table)
-            .ok_or_else(|| format!("Depot {} has no 'public' manifest branch", depot_id))?;
-        let gid = public
-            .get("gid")
-            .and_then(as_str)
-            .ok_or_else(|| format!("Depot {} public branch has no manifest gid", depot_id))?;
-        Ok::<_, String>(gid.to_string())
-    })
-    .await
+    fetch_public_manifests(session, &[app_id]).await?
+        .remove(&app_id)
+        .and_then(|mut manifests| manifests.remove(&depot_id.to_string()))
+        .ok_or_else(|| format!("depot {} has no public manifest", depot_id))
+}
+
+fn manifest_gid(entry: &Entry) -> Option<&str> {
+    as_table(entry)
+        .and_then(|p| p.get("gid"))
+        .and_then(as_str)
+        .or_else(|| as_str(entry))
+        .filter(|id| crate::services::steam_manifest::valid_id(id))
 }
 
 fn public_gids(app: &Table) -> HashMap<String, String> {
@@ -94,10 +85,7 @@ pub fn branch_gids(app: &Table, branch: &str) -> HashMap<String, String> {
         .filter(|(key, _)| key.chars().all(|c| c.is_ascii_digit()))
         .filter_map(|(key, value)| {
             let entry = as_table(value)?.get("manifests").and_then(as_table)?.get(branch)?;
-            let gid = as_table(entry)
-                .and_then(|p| p.get("gid"))
-                .and_then(as_str)
-                .or_else(|| as_str(entry))?;
+            let gid = manifest_gid(entry)?;
             Some((key.clone(), gid.to_string()))
         })
         .collect()
@@ -128,7 +116,32 @@ pub async fn fetch_public_manifests(
     let ids = app_ids;
     call_with_retry(&session, 2, PICS_BATCH_TIMEOUT, "Steam PICS batch query timed out", |conn| async move {
         let vdf = pics_product_info_vdf(&conn, ids).await?;
-        Ok::<_, String>(vdf.iter().map(|(id, app)| (*id, public_gids(app))).collect())
+        let mut manifests: HashMap<_, _> = vdf.iter().map(|(id, app)| (*id, public_gids(app))).collect();
+        let mut shared = Vec::new();
+        let mut owners = HashSet::new();
+        for (&id, app) in &vdf {
+            for (depot, owner) in depots_from_other_apps(app) {
+                if owner != id && owner != 0 {
+                    shared.push((id, depot, owner));
+                    if !vdf.contains_key(&owner) {
+                        owners.insert(owner);
+                    }
+                }
+            }
+        }
+        let mut extra = HashMap::new();
+        if !owners.is_empty() {
+            let ids: Vec<_> = owners.into_iter().collect();
+            if let Ok(Ok(apps)) = tokio::time::timeout(Duration::from_secs(5), pics_product_info_vdf(&conn, &ids)).await {
+                extra = apps.iter().map(|(id, app)| (*id, public_gids(app))).collect();
+            }
+        }
+        for (id, depot, owner) in shared {
+            if let Some(gid) = manifests.get(&owner).or_else(|| extra.get(&owner)).and_then(|m| m.get(&depot)).cloned() {
+                manifests.entry(id).or_default().insert(depot, gid);
+            }
+        }
+        Ok::<_, String>(manifests)
     })
     .await
 }
@@ -196,10 +209,10 @@ pub async fn fetch_depots_with_names(
             let public = depot_tbl
                 .get("manifests")
                 .and_then(as_table)
-                .and_then(|m| m.get("public"))
-                .and_then(as_table);
-            let manifest_gid = public.and_then(|p| p.get("gid")).and_then(as_str).map(String::from);
+                .and_then(|m| m.get("public"));
+            let manifest_gid = public.and_then(manifest_gid).map(String::from);
             let manifest_size = public
+                .and_then(as_table)
                 .and_then(|p| p.get("size"))
                 .and_then(as_str)
                 .and_then(|s| s.parse::<u64>().ok());
@@ -440,6 +453,18 @@ pub(crate) async fn pics_access_tokens(conn: &Connection, app_ids: &[u32]) -> Ha
     }
 }
 
+fn parse_app_vdf(input: &str) -> Option<Table> {
+    use logos::Logos;
+    let mut tokens = vdf_reader::Token::lexer(input);
+    let mut lines = String::with_capacity(input.len());
+    while let Some(token) = tokens.next() {
+        token.ok()?;
+        lines.push_str(tokens.slice());
+        lines.push('\n');
+    }
+    Table::load_from_str(&lines).ok()
+}
+
 async fn pics_product_info_vdf(
     conn: &Connection,
     app_ids: &[u32],
@@ -486,7 +511,7 @@ async fn pics_product_info_vdf(
             continue;
         };
         let trimmed = text.trim().trim_matches('\0');
-        let Ok(table) = vdf_reader::from_str::<Table>(trimmed) else {
+        let Some(table) = parse_app_vdf(trimmed) else {
             continue;
         };
         let mut app_table = table
@@ -770,18 +795,6 @@ pub fn supported_languages(app: &Table) -> Vec<String> {
     out
 }
 
-fn depot_table<'a>(app: &'a Table, depot_id: u32) -> Result<&'a Table, String> {
-    let depots = app
-        .get("depots")
-        .and_then(as_table)
-        .ok_or_else(|| format!("PICS info has no 'depots' section"))?;
-    let key = depot_id.to_string();
-    depots
-        .get(&key)
-        .and_then(as_table)
-        .ok_or_else(|| format!("PICS info has no depot {}", depot_id))
-}
-
 fn as_table(entry: &Entry) -> Option<&Table> {
     match entry {
         Entry::Table(t) => Some(t),
@@ -801,8 +814,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn public_ids_accept_direct_and_nested_values_and_reject_placeholders() {
+        let app: Table = parse_app_vdf(r#""depots" {
+            "11" { "manifests" { "public" "123" } }
+            "12" { "manifests" { "public" { "size" "999" "gid" "18446744073709551615" } } }
+            "13" { "manifests" { "public" "0" } }
+            "14" { "manifests" { "public" "N/A" } }
+            "15" { "depotfromapp" "20" }
+        }"#).unwrap();
+        let ids = public_gids(&app);
+        assert_eq!(ids.len(), 2);
+        assert_eq!(ids["11"], "123");
+        assert_eq!(ids["12"], "18446744073709551615");
+        assert_eq!(depots_from_other_apps(&app), vec![("15".to_string(), 20)]);
+    }
+
+    #[test]
     fn recognises_playtests_of_the_game() {
-        let app = |text: &str| -> Table { vdf_reader::from_str(text).unwrap() };
+        let app = |text: &str| -> Table { parse_app_vdf(text).unwrap() };
         let playtest = app("\"common\" { \"name\" \"Game Playtest\" \"type\" \"Beta\" \"parent\" \"100\" }");
         assert_eq!(
             playtest_of(&playtest, 200, 100),
@@ -816,23 +845,23 @@ mod tests {
 
     #[test]
     fn reads_the_dlc_list() {
-        let app: Table = vdf_reader::from_str(
+        let app: Table = parse_app_vdf(
             "\"common\" { \"name\" \"Game\" } \"extended\" { \"listofdlc\" \"20, 10,x\" }",
         )
         .unwrap();
         assert_eq!(parse_dlc_list(&app), vec![20, 10]);
-        let empty: Table = vdf_reader::from_str("\"common\" { \"name\" \"Game\" }").unwrap();
+        let empty: Table = parse_app_vdf("\"common\" { \"name\" \"Game\" }").unwrap();
         assert!(parse_dlc_list(&empty).is_empty());
     }
 
     #[test]
     fn reads_supported_languages_with_english_first() {
-        let app: Table = vdf_reader::from_str(
+        let app: Table = parse_app_vdf(
             "\"common\" { \"supported_languages\" { \"german\" { \"supported\" \"true\" } \"french\" { \"supported\" \"false\" } \"english\" { \"supported\" \"true\" \"full_audio\" \"true\" } } }",
         )
         .unwrap();
         assert_eq!(supported_languages(&app), vec!["english", "german"]);
-        let from_depots: Table = vdf_reader::from_str(
+        let from_depots: Table = parse_app_vdf(
             "\"depots\" { \"11\" { \"config\" { \"language\" \"polish\" } } \"12\" { \"config\" { \"oslist\" \"windows\" } } }",
         )
         .unwrap();

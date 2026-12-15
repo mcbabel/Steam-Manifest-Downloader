@@ -203,7 +203,7 @@ fn rate_limited(text: &str) -> bool {
 
 pub fn classify_pipeline_error(text: &str) -> (Stage, &'static str) {
     let lower = text.to_ascii_lowercase();
-    if lower.starts_with("invalid manifest id") {
+    if lower.starts_with("invalid manifest id") || lower.starts_with("missing manifest id") {
         return (Stage::Preparation, INVALID_MANIFEST);
     }
     if lower.starts_with("invalid depot id") || lower.starts_with("invalid app id") || lower.starts_with("no depots selected") {
@@ -433,6 +433,17 @@ pub fn duration_bucket(secs: u64) -> &'static str {
         600..=3599 => "10-60m",
         _ => ">60m",
     }
+}
+
+pub fn manifest_refresh(origin: &str, source: &str, matched: usize, total: usize, changed: usize) -> serde_json::Value {
+    serde_json::json!({
+        "action": "fetch_latest_all",
+        "ok": matched > 0,
+        "origin": match origin { "button" | "setting" | "update" | "cli" => origin, _ => "unknown" },
+        "source": match source { "steam" => "steam", "steamcmd" => "fallback", _ => "unknown" },
+        "coverage": if matched == 0 { "none" } else if matched == total { "all" } else { "partial" },
+        "changed": count_bucket(changed),
+    })
 }
 
 pub fn count_bucket(n: usize) -> &'static str {
@@ -837,6 +848,19 @@ mod tests {
         assert_eq!(write_rate_bucket(&[cached, downloaded.clone()], secs(4)), Some("5-20"));
         assert_eq!(write_rate_bucket(&[downloaded.clone(), downloaded.clone()], secs(2)), Some("20-50"));
         assert_eq!(write_rate_bucket(&[downloaded, serde_json::json!({"success":false})], secs(10)), None);
+    }
+
+    #[test]
+    fn refresh_counts_only_report_buckets_and_fixed_labels() {
+        let none = manifest_refresh("private", "private", 0, 3, 0);
+        assert!(!none.to_string().contains("private"));
+        assert_eq!(none["coverage"], "none");
+        assert_eq!(none["ok"], false);
+        assert_eq!(manifest_refresh("button", "steam", 1, 3, 1)["coverage"], "partial");
+        let all = manifest_refresh("cli", "steamcmd", 14, 14, 13);
+        assert_eq!(all["coverage"], "all");
+        assert_eq!(all["changed"], "9-16");
+        assert_eq!(all["source"], "fallback");
     }
 
     #[test]

@@ -132,7 +132,11 @@ When telemetry is enabled, the app sends small events describing:
   - `manifest_tool` — the newest manifest ID was fetched for one depot or for
     all at once (from the button, the setting or an update, with how many
     depots changed as a range), or a manifest file was picked for a depot.
-    Never the ID or the file
+    Refreshes include the result and a fixed error label on failure. For
+    successful lookups, the source is Steam or the fallback service. Bulk
+    lookups also report whether the response covered all, some or none of
+    the loaded depots. The CLI reports the same categories when enabled.
+    No app, depot or manifest ID, file name or file content is sent
   - `emu_section_viewed` — a section of the emulator step was opened
     (`files`, `gamedata`, `controller`, `emulator` or `extras`), once per
     section per app start

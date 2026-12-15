@@ -56,9 +56,9 @@ pub fn add_to_queue(app: &mut App) {
         if !ok {
             return;
         }
-        let key = select::remember_download_inputs(app);
         let repair = progress::active_repair(app, &data.main_app_id);
-        let depots = select::collect_depot_configs(app, &selected, repair.as_ref());
+        let Some(depots) = select::collect_depot_configs(app, &selected, repair.as_ref()) else { return };
+        let key = select::remember_download_inputs(app);
         let item = json!({
             "id": "",
             "app_id": data.main_app_id,
