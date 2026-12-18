@@ -1,10 +1,12 @@
 use std::sync::{Arc, OnceLock, RwLock};
 
 use egui::{FontData, FontDefinitions, FontFamily};
+use fontique::{Collection, CollectionOptions, GenericFamily};
 
 const INTER_LATIN: &[u8] = include_bytes!("../assets/fonts/inter-latin.ttf");
 const INTER_LATIN_EXT: &[u8] = include_bytes!("../assets/fonts/inter-latin-ext.ttf");
 const INTER_FULL: &[u8] = include_bytes!("../assets/fonts/inter-full.ttf");
+const RELEASE_EMOJI: &[u8] = include_bytes!("../assets/fonts/release-emoji.ttf");
 const SYMBOLS: &[u8] = include_bytes!("../assets/fonts/symbols.ttf");
 const SHAPES: &[u8] = include_bytes!("../assets/fonts/shapes.ttf");
 
@@ -54,9 +56,26 @@ fn read_metrics(data: &[u8], index: u32) -> Option<Metrics> {
     Some(Metrics { ascent: i16_at(hhea + 4)? / units, descent: -i16_at(hhea + 6)? / units })
 }
 
-fn system_monospace() -> Option<SystemFont> {
-    use fontique::{Collection, CollectionOptions, FontStyle, FontWeight, FontWidth, GenericFamily, SourceCache};
-    let mut collection = Collection::new(CollectionOptions { shared: false, system_fonts: true });
+fn system_emoji(collection: &mut Collection) -> Option<FontData> {
+    let mut families: Vec<_> = collection.generic_families(GenericFamily::Emoji).collect();
+    for name in ["Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"] {
+        if let Some(id) = collection.family_id(name) {
+            families.push(id);
+        }
+    }
+    for id in families {
+        let Some(family) = collection.family(id) else { continue };
+        let Some(font) = family.default_font() else { continue };
+        let Some(blob) = font.load(None) else { continue };
+        if [b"CBDT", b"COLR", b"sbix"].iter().any(|tag| table(blob.data(), font.index(), tag).is_some()) {
+            return Some(FontData::from_blob(blob.into_raw_parts().0, font.index()));
+        }
+    }
+    None
+}
+
+fn system_monospace(collection: &mut Collection) -> Option<SystemFont> {
+    use fontique::{FontStyle, FontWeight, FontWidth, SourceCache};
     let mut cache = SourceCache::default();
     let mut families = Vec::new();
     for name in MONOSPACE_NAMES {
@@ -92,20 +111,34 @@ pub fn text_rendering(ctx: &egui::Context, light: bool) {
 }
 
 pub fn install(ctx: &egui::Context) {
+    let mut collection = Collection::new(CollectionOptions { shared: false, system_fonts: true });
     let mut fonts = FontDefinitions::default();
+    fonts.font_data.insert("release-emoji".into(), Arc::new(FontData::from_static(RELEASE_EMOJI)));
+    if let Some(emoji) = system_emoji(&mut collection) {
+        fonts.font_data.insert("system-emoji".into(), Arc::new(emoji));
+    }
     fonts.font_data.insert("inter-latin".into(), Arc::new(FontData::from_static(INTER_LATIN)));
     fonts.font_data.insert("inter-latin-ext".into(), Arc::new(FontData::from_static(INTER_LATIN_EXT)));
     fonts.font_data.insert("inter-full".into(), Arc::new(FontData::from_static(INTER_FULL)));
     fonts.font_data.insert("symbols".into(), Arc::new(FontData::from_static(SYMBOLS)));
     fonts.font_data.insert("shapes".into(), Arc::new(FontData::from_static(SHAPES)));
     let proportional = fonts.families.entry(FontFamily::Proportional).or_default();
+    if fonts.font_data.contains_key("system-emoji") {
+        proportional.insert(0, "system-emoji".into());
+    }
     proportional.insert(0, "symbols".into());
     proportional.insert(0, "inter-full".into());
     proportional.insert(0, "shapes".into());
+    proportional.insert(0, "release-emoji".into());
     proportional.insert(0, "inter-latin-ext".into());
     proportional.insert(0, "inter-latin".into());
     let monospace = fonts.families.entry(FontFamily::Monospace).or_default();
-    if let Some(system) = system_monospace() {
+    let fallback = monospace.len().min(1);
+    if fonts.font_data.contains_key("system-emoji") {
+        monospace.insert(fallback, "system-emoji".into());
+    }
+    monospace.insert(fallback, "release-emoji".into());
+    if let Some(system) = system_monospace(&mut collection) {
         *mono_metrics().write().unwrap_or_else(|e| e.into_inner()) = system.metrics;
         let mut data = FontData::from_owned(system.data);
         data.index = system.index;

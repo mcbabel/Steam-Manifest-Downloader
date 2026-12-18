@@ -923,7 +923,7 @@ fn extract_tar_bz2(archive: &Path, dst: &Path) -> Result<(), String> {
 fn extract_7z(archive: &Path, dst: &Path) -> Result<(), String> {
     sevenz_rust2::decompress_file(archive, dst).map_err(|e| {
         let msg = e.to_string();
-        if is_antivirus_block(&msg) {
+        if is_antivirus_block(&e) {
             format!("AV_BLOCKED: {}", msg)
         } else {
             format!("7z decompress: {}", msg)
@@ -931,12 +931,27 @@ fn extract_7z(archive: &Path, dst: &Path) -> Result<(), String> {
     })
 }
 
-fn is_antivirus_block(msg: &str) -> bool {
-    let lower = msg.to_lowercase();
-    msg.contains("code: 225")
-        || lower.contains("virus")
-        || lower.contains("unerwünschte software")
-        || lower.contains("unwanted software")
+pub fn patch_error_class(error: &str) -> &'static str {
+    if error.starts_with("AV_BLOCKED:") {
+        "av_blocked"
+    } else if error.starts_with("7z decompress:") || error.starts_with("tar unpack:") || error.starts_with("bzip2 decompress:") {
+        "archive_extract"
+    } else if error.contains("GitHub") {
+        "release_fetch_failed"
+    } else if error.contains("download returned HTTP") {
+        "emu_download_failed"
+    } else {
+        "unknown"
+    }
+}
+
+fn is_antivirus_block(error: &sevenz_rust2::Error) -> bool {
+    match error {
+        sevenz_rust2::Error::Io(err, _) | sevenz_rust2::Error::FileOpen(err, _) => {
+            matches!(err.raw_os_error(), Some(225 | 226))
+        }
+        _ => false,
+    }
 }
 
 fn arch_dirs(x64: bool) -> &'static [&'static str] {
@@ -1998,5 +2013,24 @@ mod offline_release_tests {
         assert!(info.windows_cached && !info.linux_cached);
         assert!(info.windows_url.is_empty());
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod archive_error_tests {
+    use super::*;
+
+    #[test]
+    fn archive_paths_and_permission_failures_are_not_security_detections() {
+        for code in [225, 226] {
+            let error = sevenz_rust2::Error::from(std::io::Error::from_raw_os_error(code));
+            assert!(is_antivirus_block(&error));
+        }
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        let error = sevenz_rust2::Error::FileOpen(denied, "antivirus/log.txt".into());
+        assert!(!is_antivirus_block(&error));
+        assert!(!is_antivirus_block(&sevenz_rust2::Error::ChecksumVerificationFailed));
+        assert_eq!(patch_error_class("7z decompress: antivirus/AV_BLOCKED.zip"), "archive_extract");
+        assert_eq!(patch_error_class("AV_BLOCKED: security event"), "av_blocked");
     }
 }

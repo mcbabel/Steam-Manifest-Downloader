@@ -6,7 +6,7 @@ use ratatui::layout::Position;
 use smd_core::services::settings::TelemetryConsent;
 use smd_core::services::telemetry::sanitize_props;
 
-use super::action::{Action, SourceTab, Step};
+use super::action::{Action, ListId, ScrollTarget, SourceTab, Step};
 use super::modal::Modal;
 use super::{App, Page};
 
@@ -185,7 +185,13 @@ impl App {
         if self.journey.screen.is_none() {
             return;
         }
-        let label = hit.map(action_label).unwrap_or_else(|| "empty".into());
+        let label = hit.map(action_label).unwrap_or_else(|| match self.ctx.scroll_at(pos) {
+            Some(ScrollTarget::List(ListId::Depots)) => "depot-list".into(),
+            Some(ScrollTarget::List(ListId::Log)) => "download-log".into(),
+            Some(ScrollTarget::List(ListId::DepotProgress)) => "depot-progress".into(),
+            Some(ScrollTarget::Page) => "page".into(),
+            _ => "empty".into(),
+        });
         let now = Instant::now();
         let repeat = match self.journey.last_click {
             Some((p, at, n)) if p == pos && now.duration_since(at) < Duration::from_millis(800) => n + 1,
@@ -194,7 +200,7 @@ impl App {
         self.journey.last_click = Some((pos, now, repeat));
         if let Some(s) = self.journey.screen.as_mut() {
             if hit.is_none() {
-                bump(&mut s.dead, "empty");
+                bump(&mut s.dead, &label);
             }
             if repeat == 3 {
                 bump(&mut s.rage, &label);

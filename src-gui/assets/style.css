@@ -3474,7 +3474,8 @@ button:disabled,
   border-top: 1px solid var(--border);
 }
 
-.settings-row:first-child {
+.settings-row:first-child,
+.settings-row.is-first-visible {
   border-top: none;
 }
 
@@ -3486,12 +3487,18 @@ label.settings-row:hover {
   background: var(--bg-hover);
 }
 
-.settings-group > label.settings-row:first-child:hover {
+.settings-group > label.settings-row:first-child:hover,
+.settings-group > label.settings-row.is-first-visible:hover {
   border-radius: var(--radius) var(--radius) 0 0;
 }
 
-.settings-group > label.settings-row:last-child:hover {
+.settings-group > label.settings-row:last-child:hover,
+.settings-group > label.settings-row.is-last-visible:hover {
   border-radius: 0 0 var(--radius) var(--radius);
+}
+
+.settings-group > label.settings-row.is-first-visible.is-last-visible:hover {
+  border-radius: var(--radius);
 }
 
 .settings-row__text {
@@ -4485,7 +4492,6 @@ textarea.bug-report__input {
   flex-wrap: wrap;
   padding: 1rem 1.75rem;
   border-top: 1px solid var(--border);
-  background: var(--bg-card-solid);
 }
 
 .update-modal__actions-left,

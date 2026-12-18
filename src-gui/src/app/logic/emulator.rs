@@ -1287,9 +1287,10 @@ pub fn apply_emu_replacement(app: &mut App) {
                             return show_emu_download_confirm(app, &info);
                         }
                         app.state.emu.allow_download = false;
-                        let event = patch_event(app, "failed", selected_emu_variant(app), &selected, selected.len(), json!(telemetry::classify_emu_command_error(&error)));
+                        let class = telemetry::classify_emu_command_error(&error);
+                        let event = patch_event(app, "failed", selected_emu_variant(app), &selected, selected.len(), json!(class));
                         app.emit_event("patch_applied", event);
-                        if error.contains("AV_BLOCKED") {
+                        if class == "av_blocked" {
                             set_emu_apply_antivirus_blocked(app);
                         } else {
                             set_emu_apply_status(app, "error", move |i18n| telemetry::with_emu_hint(i18n, &tr!(i18n, "emulator.applyError", message = i18n.localize_error(&error)), &[&error]), None);

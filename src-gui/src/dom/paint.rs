@@ -22,6 +22,7 @@ pub struct Visual {
     pub shadows: Vec<ShadowPx>,
     pub opacity: f32,
     pub translate: Vec2,
+    pub translate_fraction: Vec2,
     pub scale: f32,
     pub rotate: f32,
     pub brightness: f32,
@@ -40,11 +41,17 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 }
 
 impl Visual {
-    pub fn of(style: &Computed, size: Vec2) -> Self {
-        let translate = vec2(
-            style.transform.translate[0].resolve(size.x).unwrap_or(0.0),
-            style.transform.translate[1].resolve(size.y).unwrap_or(0.0),
-        );
+    pub fn translation(&self, size: Vec2) -> Vec2 {
+        self.translate + self.translate_fraction * size
+    }
+
+    pub fn of(style: &Computed) -> Self {
+        let [(x, fx), (y, fy)] = style.transform.translate.map(|len| match len {
+            Len::Px(px) => (px, 0.0),
+            Len::Percent(fraction) => (0.0, fraction),
+            Len::Calc { px, percent } => (px, percent),
+            Len::Auto => (0.0, 0.0),
+        });
         Self {
             background: style.background_color,
             gradient: style.background_image.clone(),
@@ -55,7 +62,8 @@ impl Visual {
                 .map(|s| ShadowPx { inset: s.inset, offset: vec2(s.x, s.y), blur: s.blur, spread: s.spread, color: s.color.resolve(style.color) })
                 .collect(),
             opacity: style.opacity,
-            translate,
+            translate: vec2(x, y),
+            translate_fraction: vec2(fx, fy),
             scale: style.transform.scale,
             rotate: 0.0,
             brightness: style.brightness,
@@ -105,6 +113,7 @@ impl Visual {
             shadows,
             opacity: lerp(self.opacity, to.opacity, t),
             translate: self.translate + (to.translate - self.translate) * t,
+            translate_fraction: self.translate_fraction + (to.translate_fraction - self.translate_fraction) * t,
             scale: lerp(self.scale, to.scale, t),
             rotate: to.rotate,
             brightness: lerp(self.brightness, to.brightness, t),

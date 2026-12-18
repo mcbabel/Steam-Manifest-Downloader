@@ -62,6 +62,7 @@ pub(super) fn open_settings_at(app: &mut App, target: Option<&str>, field: Optio
             sync_engine_dependent_settings(app);
             let section = target.or_else(|| app.store.get(SECTION_KEY)).unwrap_or_else(|| "general".to_string());
             show_settings_section(app, &section);
+            sync_group_edges(app);
             reset_settings_dirty(app);
             app.emit_event("settings_opened", Value::Null);
             app.ui.show("settings-modal");
@@ -146,6 +147,7 @@ fn load_build_info(app: &mut App) {
         app.ui.set_text_from(&app.i18n, "build-info-diagnostic", or_key("diagnosticId", "settings.diagnosticIdOff"));
         app.state.settings.build_info = Some(info);
         apply_engine_lock(app);
+        sync_group_edges(app);
     });
 }
 
@@ -615,11 +617,24 @@ fn filter_settings(app: &mut App, query: &str) {
         app.ui.set_class(&format!("settings-panel-{panel}"), "is-match", searching && panel_hit);
         any |= panel_hit;
     }
+    sync_group_edges(app);
     app.ui.set_hidden("settings-no-results", !searching || any);
     if query.chars().count() >= 3 && !any && app.state.settings.search_hit != Some(false) {
         journey::journey_note(app, "settings.searchEmpty");
     }
     app.state.settings.search_hit = Some(!searching || any);
+}
+
+fn sync_group_edges(app: &mut App) {
+    for rows in view::SETTINGS_ROWS.chunk_by(|a, b| a.1 == b.1) {
+        let mut visible = rows.iter().map(|row| row.0).filter(|id| !app.ui.hidden(id) && !app.ui.has_class(id, "is-filtered"));
+        let first = visible.next();
+        let last = visible.next_back().or(first);
+        for &(id, ..) in rows {
+            app.ui.set_class(id, "is-first-visible", first == Some(id));
+            app.ui.set_class(id, "is-last-visible", last == Some(id));
+        }
+    }
 }
 
 fn settings_snapshot(app: &App) -> String {

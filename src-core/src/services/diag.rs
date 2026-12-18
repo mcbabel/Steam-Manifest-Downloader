@@ -2,6 +2,7 @@ use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
+    Preparation,
     SourceProbe,
     Login,
     Pics,
@@ -19,6 +20,7 @@ pub enum Stage {
 impl Stage {
     pub fn as_str(self) -> &'static str {
         match self {
+            Stage::Preparation => "preparation",
             Stage::SourceProbe => "source_probe",
             Stage::Login => "login",
             Stage::Pics => "pics",
@@ -96,6 +98,8 @@ pub const IO: &str = "io";
 pub const CANCELLED: &str = "cancelled";
 pub const NO_SOURCES: &str = "no_sources_configured";
 pub const NO_KEY: &str = "no_api_key";
+pub const INVALID_MANIFEST: &str = "invalid_manifest_id";
+pub const INVALID_ID: &str = "invalid_id";
 pub const UNKNOWN: &str = "unknown";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +119,7 @@ const NETWORK_CLASSES: &[&str] = &[SERVER_ERROR, CONNECT, DNS, TIMEOUT, TLS, BOD
 pub fn advice(stage: &str, class: &str) -> Advice {
     let a = |id, actions| Advice { id, actions };
     match (stage, class) {
+        ("preparation", INVALID_MANIFEST | INVALID_ID) => a("invalid_selection", &["review_selection"]),
         (_, NO_KEY) => a("no_api_key", &["review_selection", "enter_mh_key"]),
         (_, NO_SOURCES) => a("no_sources", &["sources", "upload"]),
         ("source_probe", NOT_FOUND) => a("app_missing", &["sources", "upload"]),
@@ -197,6 +202,13 @@ fn rate_limited(text: &str) -> bool {
 }
 
 pub fn classify_pipeline_error(text: &str) -> (Stage, &'static str) {
+    let lower = text.to_ascii_lowercase();
+    if lower.starts_with("invalid manifest id") || lower.starts_with("missing manifest id") {
+        return (Stage::Preparation, INVALID_MANIFEST);
+    }
+    if lower.starts_with("invalid depot id") || lower.starts_with("invalid app id") || lower.starts_with("no depots selected") {
+        return (Stage::Preparation, INVALID_ID);
+    }
     if rate_limited(text) {
         let stage = if text.contains("chunk") {
             Stage::Chunk
@@ -227,6 +239,30 @@ pub fn classify_pipeline_error(text: &str) -> (Stage, &'static str) {
 
     const TABLE: &[(&str, Stage, &str)] = &[
         ("no manifest sources configured", Stage::SourceProbe, NO_SOURCES),
+        ("No manifest sources configured", Stage::SourceProbe, NO_SOURCES),
+        ("Sign in with your Steam account first", Stage::Login, UNAUTHORIZED),
+        ("Your Steam sign-in has expired", Stage::Login, UNAUTHORIZED),
+        ("Cannot create download directory", Stage::Disk, IO),
+        ("Folder to update not found", Stage::Disk, NOT_FOUND),
+        ("Invalid folder to update", Stage::Disk, IO),
+        ("Failed to write steam.keys", Stage::Disk, IO),
+        ("Failed to copy cached manifest", Stage::Disk, IO),
+        ("Failed to create dir:", Stage::Disk, IO),
+        ("file metadata failed", Stage::Disk, IO),
+        ("could not invalidate stale checkpoint", Stage::Disk, IO),
+        ("file writer failed", Stage::Disk, IO),
+        ("missing file handle", Stage::Disk, IO),
+        ("read MH manifest from disk failed", Stage::Disk, IO),
+        ("Cached Ryuu manifest not found", Stage::ManifestFetch, NOT_FOUND),
+        ("Failed to read manifest:", Stage::ManifestFetch, BODY),
+        ("missing chunk SHA", Stage::ManifestDecode, DECODE),
+        ("chunk decode task failed", Stage::Chunk, "worker_failed"),
+        ("file preparation failed", Stage::Preparation, "worker_failed"),
+        ("verification task failed", Stage::Chunk, "worker_failed"),
+        ("skipped: no connection", Stage::Chunk, CONNECT),
+        ("Invalid speed limit", Stage::Preparation, "speed_limit"),
+        ("Unknown speed unit", Stage::Preparation, "speed_limit"),
+        ("Unknown download region", Stage::Preparation, "region"),
         ("No ManifestHub API key", Stage::ManifestFetch, NO_KEY),
         ("chunk decode failed", Stage::Chunk, DECODE),
         ("chunk size mismatch", Stage::Chunk, DECODE),
@@ -311,7 +347,6 @@ pub fn classify_pipeline_error(text: &str) -> (Stage, &'static str) {
         }
     }
 
-    let lower = text.to_ascii_lowercase();
     if lower.contains("timed out") || lower.contains("timeout") {
         return (Stage::Unknown, TIMEOUT);
     }
@@ -319,6 +354,21 @@ pub fn classify_pipeline_error(text: &str) -> (Stage, &'static str) {
         return (Stage::Unknown, CANCELLED);
     }
     (Stage::Unknown, UNKNOWN)
+}
+
+pub fn failure(error: &str, fallback: Stage) -> serde_json::Value {
+    let (stage, class) = classify_pipeline_error(error);
+    let stage = if stage == Stage::Unknown { fallback } else { stage };
+    serde_json::json!({
+        "success": false,
+        "outcome": "failed",
+        "fail_stage": stage.as_str(),
+        "fail_class": class,
+    })
+}
+
+pub fn start_failure(error: &str) -> serde_json::Value {
+    failure(error, Stage::Preparation)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -352,6 +402,28 @@ impl Outcome {
     }
 }
 
+pub fn write_rate_bucket(results: &[serde_json::Value], elapsed: std::time::Duration) -> Option<&'static str> {
+    const MIB: u64 = 1024 * 1024;
+    let bytes = results.iter().try_fold(0u64, |sum, result| {
+        if result["success"] != true {
+            return None;
+        }
+        sum.checked_add(result["downloadedBytes"].as_u64()?)
+    })?;
+    if bytes < 16 * MIB || elapsed.as_secs() < 2 {
+        return None;
+    }
+    let rate = bytes as f64 / MIB as f64 / elapsed.as_secs_f64();
+    Some(match rate as u64 {
+        0 => "<1",
+        1..=4 => "1-5",
+        5..=19 => "5-20",
+        20..=49 => "20-50",
+        50..=99 => "50-100",
+        _ => "100+",
+    })
+}
+
 pub fn duration_bucket(secs: u64) -> &'static str {
     match secs {
         0..=4 => "<5s",
@@ -361,6 +433,17 @@ pub fn duration_bucket(secs: u64) -> &'static str {
         600..=3599 => "10-60m",
         _ => ">60m",
     }
+}
+
+pub fn manifest_refresh(origin: &str, source: &str, matched: usize, total: usize, changed: usize) -> serde_json::Value {
+    serde_json::json!({
+        "action": "fetch_latest_all",
+        "ok": matched > 0,
+        "origin": match origin { "button" | "setting" | "update" | "cli" => origin, _ => "unknown" },
+        "source": match source { "steam" => "steam", "steamcmd" => "fallback", _ => "unknown" },
+        "coverage": if matched == 0 { "none" } else if matched == total { "all" } else { "partial" },
+        "changed": count_bucket(changed),
+    })
 }
 
 pub fn count_bucket(n: usize) -> &'static str {
@@ -413,7 +496,14 @@ pub fn from_download_results(results: &[serde_json::Value], source: SourceKind) 
                 DepotDiag::ok(served_by(r).unwrap_or(source))
             } else {
                 let (stage, class) = classify_pipeline_error(r["error"].as_str().unwrap_or(""));
-                DepotDiag::failed_at(stage, class, source)
+                let stage = if stage == Stage::Unknown && source == SourceKind::SteamDirect
+                    && r["sourcesTried"].as_array().is_some_and(Vec::is_empty)
+                {
+                    Stage::Preparation
+                } else {
+                    stage
+                };
+                DepotDiag::failed_at(stage, class, served_by(r).unwrap_or(source))
             }
         })
         .collect()
@@ -746,6 +836,63 @@ mod tests {
         ] {
             assert_eq!(classify_pipeline_error(text).0, Stage::DepotKey, "for {:?}", text);
         }
+    }
+
+    #[test]
+    fn throughput_excludes_cached_bytes_and_incomplete_or_short_runs() {
+        let secs = std::time::Duration::from_secs;
+        let cached = serde_json::json!({"success":true,"bytesWritten":999999999,"downloadedBytes":0});
+        let downloaded = serde_json::json!({"success":true,"downloadedBytes":20 * 1024 * 1024});
+        assert_eq!(write_rate_bucket(std::slice::from_ref(&cached), secs(5)), None);
+        assert_eq!(write_rate_bucket(std::slice::from_ref(&downloaded), secs(1)), None);
+        assert_eq!(write_rate_bucket(&[cached, downloaded.clone()], secs(4)), Some("5-20"));
+        assert_eq!(write_rate_bucket(&[downloaded.clone(), downloaded.clone()], secs(2)), Some("20-50"));
+        assert_eq!(write_rate_bucket(&[downloaded, serde_json::json!({"success":false})], secs(10)), None);
+    }
+
+    #[test]
+    fn refresh_counts_only_report_buckets_and_fixed_labels() {
+        let none = manifest_refresh("private", "private", 0, 3, 0);
+        assert!(!none.to_string().contains("private"));
+        assert_eq!(none["coverage"], "none");
+        assert_eq!(none["ok"], false);
+        assert_eq!(manifest_refresh("button", "steam", 1, 3, 1)["coverage"], "partial");
+        let all = manifest_refresh("cli", "steamcmd", 14, 14, 13);
+        assert_eq!(all["coverage"], "all");
+        assert_eq!(all["changed"], "9-16");
+        assert_eq!(all["source"], "fallback");
+    }
+
+    #[test]
+    fn startup_errors_are_classified_without_returning_user_data() {
+        for (error, stage, class) in [
+            ("invalid manifest id 'N/A'", "preparation", INVALID_MANIFEST),
+            ("Invalid depot ID 'bad'", "preparation", INVALID_ID),
+            ("Cannot create download directory: private-dir", "disk", IO),
+            ("Failed to write steam.keys: private-dir", "disk", IO),
+            ("file metadata failed: private-dir", "disk", IO),
+            ("Your Steam sign-in has expired. Sign in again.", "login", UNAUTHORIZED),
+            ("unexpected input from private-dir", "preparation", UNKNOWN),
+        ] {
+            let value = start_failure(error);
+            assert_eq!(value["fail_stage"], stage);
+            assert_eq!(value["fail_class"], class);
+            assert_eq!(value["outcome"], "failed");
+            assert!(!value.to_string().contains("private-dir"));
+        }
+    }
+
+    #[test]
+    fn missing_manifest_before_any_request_points_back_to_selection() {
+        let result = serde_json::json!({"success": false, "error":"invalid manifest id 'N/A'", "sourcesTried":[]});
+        let depots = from_download_results(&[result], SourceKind::SteamDirect);
+        let summary = summarize(&depots, &[], 2, "native");
+        assert_eq!(summary["fail_class"], INVALID_MANIFEST);
+        assert_eq!(advice_for_diag(&summary).unwrap().actions, &["review_selection"]);
+        let unknown = serde_json::json!({"success":false,"error":"unexpected","sourcesTried":[]});
+        let depots = from_download_results(&[unknown], SourceKind::SteamDirect);
+        assert_eq!(depots[0].stage, Some(Stage::Preparation));
+        assert_eq!(depots[0].class, Some(UNKNOWN));
     }
 
     #[test]

@@ -820,22 +820,24 @@ fn take_crashes(app_data_dir: &Path) -> Vec<serde_json::Value> {
 
 pub struct ActiveDownload {
     path: PathBuf,
+    file: Option<std::fs::File>,
     props: serde_json::Value,
+}
+
+fn marker_path(app_data_dir: &Path, job_id: &str) -> PathBuf {
+    let name: String = job_id.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .take(64)
+        .collect();
+    app_data_dir.join(ACTIVE_DIR).join(format!("{name}.json"))
 }
 
 impl ActiveDownload {
     pub fn start(app_data_dir: &Path, job_id: &str, props: serde_json::Value) -> Self {
-        let dir = app_data_dir.join(ACTIVE_DIR);
-        let _ = std::fs::create_dir_all(&dir);
-        let name: String = job_id
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
-            .take(64)
-            .collect();
-        let marker = Self {
-            path: dir.join(format!("{}.json", name)),
-            props,
-        };
+        let _ = std::fs::create_dir_all(app_data_dir.join(ACTIVE_DIR));
+        let path = marker_path(app_data_dir, job_id);
+        let file = std::fs::File::create_new(&path).ok().filter(|f| f.try_lock().is_ok());
+        let mut marker = Self { path, file, props };
         marker.write();
         marker
     }
@@ -845,43 +847,62 @@ impl ActiveDownload {
         self.write();
     }
 
-    fn write(&self) {
+    fn write(&mut self) {
+        use std::io::{Seek, Write};
+        let Some(file) = &mut self.file else { return };
         if let Ok(bytes) = serde_json::to_vec(&self.props) {
-            let _ = std::fs::write(&self.path, bytes);
+            let _ = file.rewind()
+                .and_then(|_| file.write_all(&bytes))
+                .and_then(|_| file.set_len(bytes.len() as u64));
         }
     }
 }
 
 impl Drop for ActiveDownload {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        if self.file.is_some() {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
 }
 
-pub fn clear_active_downloads(app_data_dir: &Path) {
-    let _ = std::fs::remove_dir_all(app_data_dir.join(ACTIVE_DIR));
+pub fn clear_active_download(app_data_dir: &Path, job_id: &str) {
+    let _ = std::fs::remove_file(marker_path(app_data_dir, job_id));
 }
 
 fn take_interrupted(app_data_dir: &Path) -> Vec<serde_json::Value> {
-    let dir = app_data_dir.join(ACTIVE_DIR);
-    let Ok(entries) = std::fs::read_dir(&dir) else {
+    use std::io::Read;
+    let Ok(entries) = std::fs::read_dir(app_data_dir.join(ACTIVE_DIR)) else {
         return Vec::new();
     };
     let mut out = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
-        if let Some(props) = std::fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
-        {
-            out.push(props);
+        if path.extension().and_then(|s| s.to_str()) != Some("json")
+            || !entry.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
+        let Ok(mut file) = std::fs::OpenOptions::new().read(true).write(true).open(&path) else { continue };
+        if file.try_lock().is_err() {
+            continue;
+        }
+        let mut bytes = Vec::new();
+        if file.read_to_end(&mut bytes).is_err() {
+            continue;
+        }
+        if let Ok(serde_json::Value::Object(mut props)) = serde_json::from_slice(&bytes) {
+            props.retain(|key, _| matches!(key.as_str(),
+                "engine" | "depot_bucket" | "mode" | "resumed" | "merged" | "account" | "branch" | "step" | "job"));
+            if !props.get("job").and_then(|id| id.as_str()).is_some_and(|id| id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())) {
+                props.remove("job");
+            }
+            out.push(serde_json::Value::Object(props));
         }
         let _ = std::fs::remove_file(&path);
     }
     out.truncate(CRASH_CAP);
     out
 }
-
 
 pub async fn ensure_installation_id(app_data_dir: &std::path::Path) -> String {
     let mut settings = settings_service::load_settings(app_data_dir).await;
@@ -1031,13 +1052,39 @@ mod tests {
     }
 
     #[test]
+    fn only_abandoned_markers_are_consumed_and_invalid_job_ids_stay_local() {
+        let dir = std::env::temp_dir().join(format!("smd-marker-{}", Uuid::new_v4()));
+        let live = ActiveDownload::start(&dir, "live", serde_json::json!({"step":"keys"}));
+        let mut abandoned = ActiveDownload::start(&dir, "abandoned", serde_json::json!({
+            "step":"download", "job":"0123456789abcdef", "path":"private-dir",
+        }));
+        drop(abandoned.file.take());
+        drop(abandoned);
+        let mut old = ActiveDownload::start(&dir, "old", serde_json::json!({"step":"keys","job":"private-dir"}));
+        drop(old.file.take());
+        drop(old);
+        let mut found = take_interrupted(&dir);
+        found.sort_by_key(|event| event["step"].as_str().unwrap().to_string());
+        assert_eq!(found, vec![
+            serde_json::json!({"step":"download","job":"0123456789abcdef"}),
+            serde_json::json!({"step":"keys"}),
+        ]);
+        assert!(marker_path(&dir, "live").exists());
+        assert!(take_interrupted(&dir).is_empty());
+        drop(live);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn interrupted_downloads_are_reported_once() {
         let dir = std::env::temp_dir().join(format!("smd-tel-active-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut marker = ActiveDownload::start(&dir, "job1", serde_json::json!({ "engine": "native" }));
         marker.step("download");
-        std::mem::forget(marker);
+        assert!(take_interrupted(&dir).is_empty());
+        drop(marker.file.take());
+        drop(marker);
         let found = take_interrupted(&dir);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0]["step"], "download");

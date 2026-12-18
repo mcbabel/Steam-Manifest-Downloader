@@ -6,7 +6,10 @@ pub fn has_active_downloads(app: &Cx) -> bool {
 
 pub async fn end_session(app: &Cx, reason: String, clear_downloads: Option<bool>) {
     if clear_downloads.unwrap_or(false) {
-        smd_core::services::telemetry::clear_active_downloads(&app.data_dir());
+        let jobs: Vec<_> = app.state().active_jobs.lock().await.keys().cloned().collect();
+        for job in jobs {
+            smd_core::services::telemetry::clear_active_download(&app.data_dir(), &job);
+        }
     }
     app.end_session(&reason, 3).await;
 }

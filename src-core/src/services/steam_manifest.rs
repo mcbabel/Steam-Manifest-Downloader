@@ -24,6 +24,10 @@ pub struct DecodedManifest {
     pub payload: ContentManifestPayload,
 }
 
+pub fn valid_id(id: &str) -> bool {
+    id.bytes().all(|b| b.is_ascii_digit()) && id.parse::<std::num::NonZeroU64>().is_ok()
+}
+
 pub fn decode_manifest(bytes: &[u8], depot_key: &[u8; 32]) -> Result<DecodedManifest, String> {
     let raw_owned;
     let raw: &[u8] = if bytes.len() >= 4 && &bytes[0..4] == b"PK\x03\x04" {

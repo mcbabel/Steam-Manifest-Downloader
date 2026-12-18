@@ -1,0 +1,445 @@
+use std::sync::Arc;
+
+use egui::{pos2, vec2, Context, FullOutput, RawInput, Rect, Shape};
+use serde_json::{json, Value};
+use smd_gui::app::{logic, App, Boot};
+use smd_gui::backend::{Backend, BoxFuture, Events, Reply};
+use smd_gui::platform::Native;
+use smd_gui::store::LocalStore;
+
+struct Offline;
+
+impl Backend for Offline {
+    fn invoke(&self, _: &str, _: Value) -> BoxFuture<Reply> {
+        Box::pin(std::future::pending())
+    }
+}
+
+fn app(ctx: &Context) -> App {
+    app_with_backend(ctx, Arc::new(Offline))
+}
+
+fn app_with_backend(ctx: &Context, backend: Arc<dyn Backend>) -> App {
+    let runtime = tokio::runtime::Handle::current();
+    App::new(
+        ctx,
+        Boot {
+            backend,
+            events: Events::channel().1,
+            settings: json!({"language":"de", "telemetry_consent":"declined"}),
+            store: LocalStore::memory(),
+            system_locale: "de".into(),
+            platform: Arc::new(Native::new(None, runtime.clone())),
+            runtime,
+        },
+    )
+}
+
+fn frame(ctx: &Context, app: &mut App, width: f32) -> FullOutput {
+    frame_at(ctx, app, width, 760.0)
+}
+
+fn frame_at(ctx: &Context, app: &mut App, width: f32, height: f32) -> FullOutput {
+    let input = RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(width, height))),
+        time: Some(ctx.cumulative_frame_nr() as f64 / 60.0),
+        ..Default::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| app.ui(ui));
+    output.textures_delta.clear();
+    output
+}
+
+#[tokio::test]
+async fn notifications_stay_centered_from_the_first_painted_frame() {
+    let ctx = Context::default();
+    let mut app = app(&ctx);
+    for _ in 0..5 {
+        frame(&ctx, &mut app, 900.0);
+    }
+    let saved = app.t("settings.saved").to_owned();
+    for (kind, label, width) in [
+        ("success", saved.as_str(), 900.0),
+        ("error", "Download failed. Please try again.", 900.0),
+        ("info", "Downloads", 1024.0),
+    ] {
+        logic::ui::show_toast(&mut app, label, kind, 4000);
+        let mut centers = Vec::new();
+        for _ in 0..5 {
+            let output = frame(&ctx, &mut app, width);
+            for shape in output.shapes {
+                if let Shape::Text(text) = shape.shape {
+                    if text.galley.text() == label {
+                        centers.push(text.pos.x + text.galley.size().x * 0.5);
+                    }
+                }
+            }
+        }
+        assert!(!centers.is_empty());
+        assert!(
+            centers.iter().all(|x| (x - width / 2.0).abs() < 1.0),
+            "{label} {centers:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn release_notes_render_color_emoji_and_keep_the_dialog_corners_clear() {
+    let ctx = Context::default();
+    let mut app = app(&ctx);
+    let notes = logic::updater::render_release_notes(
+        "## 🔄 Updates\n## ⚡ Speed\n## 🖥️ Desktop\n## 🛠️ Fixes\n## ❤️ Thanks",
+    );
+    for (id, body) in [
+        ("whats-new-modal", "whats-new-notes"),
+        ("update-modal", "update-notes"),
+    ] {
+        app.ui.set_html(body, notes.clone());
+        app.ui.show(id);
+        for _ in 0..22 {
+            frame(&ctx, &mut app, 900.0);
+        }
+        let output = frame(&ctx, &mut app, 900.0);
+        let mut colors = String::new();
+        let mut panels = Vec::new();
+        for clipped in &output.shapes {
+            match &clipped.shape {
+                Shape::Text(text) => {
+                    for glyph in text.galley.rows.iter().flat_map(|row| &row.glyphs) {
+                        if glyph.is_color {
+                            colors.push(glyph.chr);
+                        }
+                    }
+                }
+                Shape::Rect(rect)
+                    if (750.0..=761.0).contains(&rect.rect.width()) && rect.fill.is_opaque() =>
+                {
+                    panels.push(rect.corner_radius);
+                }
+                _ => {}
+            }
+        }
+        assert!(!panels.is_empty());
+        assert!(
+            panels.iter().all(|radius| radius.sw > 0 && radius.se > 0),
+            "{id} {panels:?}"
+        );
+        assert_eq!(colors, "🔄⚡🖥🛠❤");
+        app.ui.hide(id);
+    }
+}
+
+#[tokio::test]
+async fn long_notifications_fit_inside_the_window() {
+    let ctx = Context::default();
+    let mut app = app(&ctx);
+    for _ in 0..4 {
+        frame(&ctx, &mut app, 800.0);
+    }
+    let label = "A download could not be completed for the selected configuration. Check the destination and try downloading again.";
+    logic::ui::show_toast(&mut app, label, "warning", 4000);
+    let mut found = false;
+    for _ in 0..4 {
+        for clipped in frame(&ctx, &mut app, 800.0).shapes {
+            if let Shape::Text(text) = clipped.shape {
+                if text.galley.text().contains("completed for") {
+                    found = true;
+                    let rect = text.galley.rect.translate(text.pos.to_vec2());
+                    assert!(
+                        clipped.clip_rect.contains_rect(rect),
+                        "{rect:?} {:?}",
+                        clipped.clip_rect
+                    );
+                }
+            }
+        }
+    }
+    assert!(found);
+}
+
+#[tokio::test]
+async fn filtered_settings_round_both_ends_of_a_single_result() {
+    let ctx = Context::default();
+    let mut app = app(&ctx);
+    let query = app.t("settings.notificationSound").to_owned();
+    app.ui.set_value("settings-search", &query);
+    logic::settings::input(&mut app, "settings-search");
+    let row = "settings-row-5";
+    assert!(!app.ui.has_class(row, "is-filtered"));
+    assert!(app.ui.has_class(row, "is-first-visible"));
+    assert!(app.ui.has_class(row, "is-last-visible"));
+    logic::settings::key(&mut app, "settings-search", egui::Key::Escape);
+    assert!(!app.ui.has_class(row, "is-first-visible"));
+    assert!(app.ui.has_class(row, "is-last-visible"));
+    assert!(app.ui.has_class("settings-row-3", "is-first-visible"));
+}
+
+#[tokio::test]
+async fn scroll_thumb_stays_below_the_rounded_corner_on_small_windows() {
+    let ctx = Context::default();
+    let mut app = app(&ctx);
+    app.ui.show("bug-report-modal");
+    for _ in 0..22 {
+        frame_at(&ctx, &mut app, 800.0, 600.0);
+    }
+    let output = frame_at(&ctx, &mut app, 800.0, 600.0);
+    let rects: Vec<_> = output
+        .shapes
+        .iter()
+        .filter_map(|shape| match &shape.shape {
+            Shape::Rect(rect) => Some(rect),
+            _ => None,
+        })
+        .collect();
+    let panel = rects
+        .iter()
+        .find(|r| r.fill.is_opaque() && r.rect.width() == 640.0)
+        .expect("report dialog");
+    let thumb = rects
+        .iter()
+        .find(|r| {
+            r.rect.width() <= 8.0
+                && r.rect.height() > 40.0
+                && (r.rect.right() - panel.rect.right()).abs() <= 1.0
+        })
+        .expect("report scrollbar");
+    assert!(thumb.rect.top() >= panel.rect.top() + f32::from(panel.corner_radius.ne));
+}
+
+#[tokio::test]
+async fn working_input_and_depot_clicks_are_not_reported_as_dead() {
+    use egui::{Event, PointerButton};
+    use smd_gui::app::state::{Depot, ParsedData};
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct Capture(Mutex<Vec<Value>>);
+    impl Backend for Capture {
+        fn invoke(&self, name: &str, args: Value) -> BoxFuture<Reply> {
+            if name == "emit_telemetry_event" && args["kind"] == "ui_screen" {
+                self.0.lock().unwrap().push(args["props"].clone());
+            }
+            Box::pin(std::future::pending())
+        }
+    }
+
+    let ctx = Context::default();
+    let runtime = tokio::runtime::Handle::current();
+    let capture = Arc::new(Capture::default());
+    let mut app = App::new(
+        &ctx,
+        Boot {
+            backend: capture.clone(),
+            events: Events::channel().1,
+            settings: json!({"language":"en","telemetry_consent":"accepted","telemetry_behavior":"accepted"}),
+            store: LocalStore::memory(),
+            system_locale: "en".into(),
+            platform: Arc::new(Native::new(None, runtime.clone())),
+            runtime,
+        },
+    );
+    let click = |app: &mut App, pos: egui::Pos2| {
+        for pressed in [true, false] {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 1000.0))),
+                time: Some(ctx.cumulative_frame_nr() as f64 / 60.0),
+                events: vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ],
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| app.ui(ui)).textures_delta.clear();
+        }
+    };
+    app.record_layout = true;
+    logic::steps::switch_tab(&mut app, "search");
+    app.ui.show("search-input-block");
+    logic::journey::start_journey(&mut app);
+    for _ in 0..22 {
+        frame_at(&ctx, &mut app, 1000.0, 1000.0);
+    }
+    let input = app.rects["search-appid-input"].center();
+    click(&mut app, input);
+    app.state.set_parsed(Some(ParsedData {
+        main_app_id: "480".into(),
+        depots: vec![Depot {
+            depot_id: "1234567".into(),
+            manifest_id: "1234567890".into(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }));
+    app.state.depot_order = vec!["1234567".into()];
+    logic::steps::go_to_step(&mut app, 2);
+    for _ in 0..22 {
+        frame_at(&ctx, &mut app, 1000.0, 1000.0);
+    }
+    let manifest = app
+        .layout
+        .iter()
+        .find(|r| r.path.ends_with(".custom-manifest-input"))
+        .unwrap()
+        .rect
+        .center();
+    click(&mut app, manifest);
+    assert!(app.state.selected_depots.is_empty());
+    let checkbox = app
+        .layout
+        .iter()
+        .find(|r| r.path.ends_with(".depot-item__checkbox"))
+        .unwrap()
+        .rect
+        .center();
+    click(&mut app, checkbox);
+    assert!(app.state.selected_depots.contains("1234567"));
+    logic::journey::stop_journey(&mut app);
+    tokio::task::yield_now().await;
+    let data = capture.0.lock().unwrap();
+    for label in ["search-appid-input", "depot-manifest-input", "depot-toggle"] {
+        assert!(data.iter().any(|e| e["clicks"][label] == 1), "{data:?}");
+    }
+    assert!(
+        data.iter()
+            .all(|e| e["dead"].as_object().unwrap().is_empty()),
+        "{data:?}"
+    );
+    assert!(!format!("{data:?}").contains("1234567"));
+}
+
+#[tokio::test]
+async fn a_failed_search_clears_automatic_history_selection() {
+    struct Missing;
+    impl Backend for Missing {
+        fn invoke(&self, name: &str, _: Value) -> BoxFuture<Reply> {
+            match name {
+                "get_settings" => {
+                    Box::pin(async { Ok(json!({"depot_sources":[], "hubcap_api_key":"fixture"})) })
+                }
+                "search_repos" => Box::pin(async {
+                    Ok(json!({"repos":[], "sourceProbe":"unreachable:rate_limited"}))
+                }),
+                _ => Box::pin(std::future::pending()),
+            }
+        }
+    }
+    let ctx = Context::default();
+    let runtime = tokio::runtime::Handle::current();
+    let mut app = App::new(
+        &ctx,
+        Boot {
+            backend: Arc::new(Missing),
+            events: Events::channel().1,
+            settings: json!({"language":"en","telemetry_consent":"declined"}),
+            store: LocalStore::memory(),
+            system_locale: "en".into(),
+            platform: Arc::new(Native::new(None, runtime.clone())),
+            runtime,
+        },
+    );
+    logic::steps::switch_tab(&mut app, "search");
+    app.state.auto_redownload_pending = true;
+    app.state.auto_select_all_on_step2 = true;
+    app.state.auto_select_depot_ids = Some(vec!["481".into()]);
+    app.ui.set_value("search-appid-input", "480");
+    app.record_layout = true;
+    logic::search::perform_search(&mut app);
+    for _ in 0..15 {
+        tokio::task::yield_now().await;
+        frame(&ctx, &mut app, 950.0);
+    }
+    assert!(!app.ui.hidden("search-input-block"));
+    assert!(!app.state.auto_redownload_pending);
+    assert!(!app.state.auto_select_all_on_step2);
+    assert!(app.state.auto_select_depot_ids.is_none());
+    assert!(app
+        .layout
+        .iter()
+        .any(|r| r.text.as_deref() == Some(app.t("advice.rate_limited.title"))));
+}
+
+#[tokio::test]
+async fn manifest_refresh_preserves_manual_choices_and_ignores_stale_replies() {
+    use logic::select::{
+        collect_depot_configs, fetch_latest_manifest_for_depot, fetch_latest_manifests_for_all,
+    };
+    use smd_gui::app::state::{Depot, ParsedData};
+
+    struct Refresh;
+    impl Backend for Refresh {
+        fn invoke(&self, name: &str, _: Value) -> BoxFuture<Reply> {
+            match name {
+                "fetch_latest_manifest_ids" => Box::pin(async {
+                    Ok(json!({"source":"steam","manifests":{"11":"123","12":"456","13":"789"}}))
+                }),
+                "fetch_latest_manifest_id" => {
+                    Box::pin(async { Ok(json!({"source":"steam","manifestId":"999"})) })
+                }
+                _ => Box::pin(std::future::pending()),
+            }
+        }
+    }
+
+    let ctx = Context::default();
+    let mut app = app_with_backend(&ctx, Arc::new(Refresh));
+    let mut data = ParsedData {
+        main_app_id: "10".into(),
+        depots: ["11", "12", "13"]
+            .map(|id| Depot {
+                depot_id: id.into(),
+                manifest_id: "N/A".into(),
+                ..Default::default()
+            })
+            .to_vec(),
+        ..Default::default()
+    };
+    app.state.set_parsed(Some(data.clone()));
+    assert!(collect_depot_configs(&mut app, &data.depots, None).is_none());
+    app.state.depot_custom.insert("12".into(), "321".into());
+    app.state
+        .depot_manifests
+        .insert("13".into(), ("13_333.manifest".into(), "local".into()));
+    fetch_latest_manifests_for_all(&mut app);
+    tokio::task::yield_now().await;
+    frame(&ctx, &mut app, 950.0);
+    let list = collect_depot_configs(&mut app, &data.depots, None).unwrap();
+    assert_eq!(list[0]["customManifestId"], "123");
+    assert_eq!(list[1]["customManifestId"], "321");
+    assert_eq!(list[2]["customManifestId"], "333");
+
+    fetch_latest_manifests_for_all(&mut app);
+    tokio::task::yield_now().await;
+    frame(&ctx, &mut app, 950.0);
+    assert_eq!(
+        app.ui.text("latest-manifests-note"),
+        Some(app.t("select.latestNone"))
+    );
+    fetch_latest_manifest_for_depot(&mut app, "11".into());
+    app.state.depot_custom.insert("11".into(), "111".into());
+    tokio::task::yield_now().await;
+    frame(&ctx, &mut app, 950.0);
+    assert_eq!(app.state.depot_custom["11"], "111");
+    assert!(!app.state.depot_fetching.contains("11"));
+
+    app.state.depot_custom.clear();
+    fetch_latest_manifests_for_all(&mut app);
+    data.depots.truncate(1);
+    app.state.set_parsed(Some(data.clone()));
+    tokio::task::yield_now().await;
+    frame(&ctx, &mut app, 950.0);
+    assert!(app.state.depot_custom.is_empty());
+    data.depots[0].depot_id = "14".into();
+    app.state.set_parsed(Some(data));
+    fetch_latest_manifests_for_all(&mut app);
+    tokio::task::yield_now().await;
+    frame(&ctx, &mut app, 950.0);
+    assert_eq!(
+        app.ui.text("latest-manifests-note"),
+        Some(app.t("select.latestNoMatch"))
+    );
+}

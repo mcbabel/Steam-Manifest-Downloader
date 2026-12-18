@@ -190,26 +190,28 @@ fn show_autocomplete_loading(app: &mut App, dropdown: &'static str) {
 
 fn trigger_autocomplete(app: &mut App, input: &'static str, dropdown: &'static str, query: String) {
     show_autocomplete_loading(app, dropdown);
-    let asked = query.clone();
-    app.tasks.call("search_steam_games", json!({ "query": query }), move |app, results: Result<Vec<Value>, String>| match results {
-        Ok(results) => {
-            let current = app.ui.value(input).trim().to_string();
-            if current == asked || (!is_numeric_input(&current) && current.chars().count() >= 2) {
+    let token = app.state.autocomplete_timer;
+    app.tasks.call("search_steam_games", json!({ "query": query }), move |app, results: Result<Vec<Value>, String>| {
+        if app.state.autocomplete_timer != token || app.ui.value(input).trim() != query {
+            return;
+        }
+        match results {
+            Ok(results) => {
                 let entry = app.state.autocomplete.entry(dropdown).or_default();
                 entry.loading = false;
                 entry.results = Some(results);
                 app.ui.show(dropdown);
             }
+            Err(_) => hide_autocomplete(app, dropdown),
         }
-        Err(_) => hide_autocomplete(app, dropdown),
     });
 }
 
 pub fn on_autocomplete_input(app: &mut App, input: &'static str, dropdown: &'static str) {
     let value = app.ui.value(input).trim().to_string();
-    app.state.autocomplete_timer += 1;
+    hide_autocomplete(app, dropdown);
     if value.is_empty() || is_numeric_input(&value) || value.chars().count() < 2 {
-        return hide_autocomplete(app, dropdown);
+        return;
     }
     let token = app.state.autocomplete_timer;
     let tasks = app.tasks.clone();

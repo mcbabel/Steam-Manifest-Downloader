@@ -118,17 +118,11 @@ impl App {
     }
 
     pub(super) fn on_download_event(&mut self, msg: Value) {
-        if self.wiz.progress.is_none() {
+        if self.wiz.progress.as_ref().is_none_or(|p| p.finished.is_some()) {
             return;
         }
         let job = s(&msg, "jobId");
-        if self.wiz.job_id.is_none()
-            && self
-                .wiz
-                .progress
-                .as_ref()
-                .is_some_and(|p| p.finished.is_none())
-        {
+        if self.wiz.job_id.is_none() {
             if let Some(j) = &job {
                 if j != "native" {
                     self.wiz.job_id = Some(j.clone());
@@ -623,7 +617,8 @@ impl App {
             }
         }
         self.check_emulator_support();
-        if !self.queue_after(super::queue::QueueOutcome::Finished) {
+        let queue_outcome = if outcome == "failed" { super::queue::QueueOutcome::Failed } else { super::queue::QueueOutcome::Finished };
+        if !self.queue_after(queue_outcome) {
             self.schedule_shutdown();
         }
     }
@@ -700,6 +695,9 @@ impl App {
                 for (k, v) in diag {
                     obj.insert(k.clone(), v.clone());
                 }
+            }
+            if let Some(key) = msg["key"].as_str() {
+                props["err_key"] = serde_json::json!(key);
             }
             self.emit("download_completed", Some(props));
             self.finish_download(false, message);
@@ -934,7 +932,7 @@ impl App {
         });
     }
 
-    fn set_advice(&mut self, msg: &Value) {
+    pub(super) fn set_advice(&mut self, msg: &Value) {
         let Some(advice) = msg.get("advice") else { return };
         let Some(id) = advice.get("id").and_then(|v| v.as_str()).and_then(advice_id) else {
             return;
@@ -1571,6 +1569,7 @@ const FEEDBACK_MIN_DOWNLOADS: usize = 3;
 
 fn advice_id(id: &str) -> Option<&'static str> {
     const IDS: &[&str] = &[
+        "invalid_selection",
         "no_api_key",
         "server_unavailable",
         "chunk_decode",

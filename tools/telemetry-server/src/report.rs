@@ -277,12 +277,14 @@ pub fn versions(events: &[Ev]) -> Vec<(String, VersionStats)> {
                     ended_jobs.insert((e.install.clone(), job));
                 }
             }
-            "download_abandoned" => {
+            "download_abandoned" | "download_interrupted" => {
+                if e.kind == "download_interrupted" {
+                    stats.interrupted += 1;
+                }
                 if let Some(job) = job {
                     ended_jobs.insert((e.install.clone(), job));
                 }
             }
-            "download_interrupted" => stats.interrupted += 1,
             "crash" => stats.crashes += 1,
             _ => {}
         }
@@ -310,7 +312,11 @@ pub struct Group {
 pub fn group(events: &[Ev], kind: &str, filter: impl Fn(&Ev) -> bool, keys: &[&str]) -> Vec<Group> {
     let mut map: HashMap<Vec<String>, (usize, HashSet<&str>, HashSet<&str>)> = HashMap::new();
     for e in events.iter().filter(|e| e.kind == kind && filter(e)) {
-        let key: Vec<String> = keys.iter().map(|k| prop(e, k)).collect();
+        let key: Vec<String> = keys.iter().map(|k| match *k {
+            "$os" => e.os.clone(),
+            "$frontend" => e.frontend.clone(),
+            _ => prop(e, k),
+        }).collect();
         let entry = map.entry(key).or_default();
         entry.0 += 1;
         entry.1.insert(&e.install);
@@ -582,6 +588,9 @@ const FEATURES: &[(&str, &str, &str)] = &[
     ("Emulator settings: search results", "emu_settings_view", "results"),
     ("Manifest tools", "manifest_tool", "action"),
     ("Newest manifests: started from", "manifest_tool", "origin"),
+    ("Manifest lookup sources", "manifest_tool", "source"),
+    ("Manifest lookup errors", "manifest_tool", "key"),
+    ("Depot coverage in bulk lookups", "manifest_tool", "coverage"),
     ("Newest manifests: depots changed", "manifest_tool", "changed"),
     ("Search", "search_performed", "found"),
     ("Lua upload", "lua_parsed", ""),
@@ -1007,7 +1016,7 @@ pub fn render(events: &[Ev], today: NaiveDate, days: i64) -> String {
         table(&mut out, &["Length", "Sessions", "Share"], &rows);
     }
 
-    out.push_str("<h2>Versions</h2><p class=\"muted\">Success counts complete downloads against complete, partial and failed ones. Lost means a download started and the session never reported an end; interrupted means the next start found the marker of a download that did not finish.</p>");
+    out.push_str("<h2>Versions</h2><p class=\"muted\">Success counts complete downloads against complete, partial and failed ones. Lost counts starts without a matching result, abandonment or interruption. Interrupted counts unfinished downloads detected at a later launch. Older markers lack a job reference and may overlap with lost starts.</p>");
     let rows: Vec<Vec<String>> = vers
         .iter()
         .map(|(v, s)| {
@@ -1032,6 +1041,12 @@ pub fn render(events: &[Ev], today: NaiveDate, days: i64) -> String {
         &rows,
     );
 
+    out.push_str("<h2>Native download throughput</h2>");
+    out.push_str("<p class=\"muted\">Newly downloaded, uncompressed MiB per second over the entire pipeline, including verification and pauses. Only successful jobs of at least 16 MiB and two seconds with no speed limit at start or finish qualify. Cached bytes are excluded.</p>");
+    let rates = group(events, "download_completed", |e| e.props["write_mib_s"].is_string(),
+        &["$os", "$frontend", "mode", "write_mib_s"]);
+    table(&mut out, &["OS", "Client", "Mode", "MiB/s", "Count", "Installs", "Versions"], &group_rows(&rates, 50));
+
     out.push_str("<h2>Download failures</h2>");
     let failures = group(
         events,
@@ -1040,6 +1055,23 @@ pub fn render(events: &[Ev], today: NaiveDate, days: i64) -> String {
         &["fail_stage", "fail_class"],
     );
     table(&mut out, &["Stage", "Class", "Count", "Installs", "Versions"], &group_rows(&failures, 25));
+
+    out.push_str("<h3>Failure context</h3>");
+    let context = group(
+        events,
+        "download_completed",
+        |e| matches!(outcome(e).as_str(), "failed" | "partial"),
+        &["$os", "$frontend", "engine", "source", "duration_bucket", "fail_stage", "fail_class"],
+    );
+    table(&mut out, &["OS", "Client", "Engine", "Source", "Duration", "Stage", "Class", "Count", "Installs", "Versions"], &group_rows(&context, 40));
+
+    out.push_str("<h3>Source checks for searches without results</h3>");
+    let empty = group(
+        events, "search_performed",
+        |e| e.props["found"] == false && e.props["by"] != "name",
+        &["source_probe", "probe_class"],
+    );
+    table(&mut out, &["Source check", "Reason", "Count", "Installs", "Versions"], &group_rows(&empty, 25));
 
     out.push_str("<h3>Error keys of failed downloads</h3>");
     let keys = group(
@@ -1201,6 +1233,24 @@ mod tests {
         assert_eq!(b.dead[0].key, vec!["source.search".to_string(), "header__subtitle".to_string()]);
         assert_eq!(b.dead[0].count, 2);
         assert!(render(&events, day("2026-03-03"), 90).contains("Usage behaviour"));
+    }
+
+    #[test]
+    fn interrupted_jobs_are_matched_only_within_the_same_installation() {
+        let since = day("2026-01-01");
+        let mut events = Vec::new();
+        for install in ["first", "second"] {
+            events.extend(parse_record(&record("2026-03-02", install, "2.0.0", serde_json::json!([
+                {"kind":"download_started", "props":{"job":"abc"}}
+            ])), since, false));
+        }
+        events.extend(parse_record(&record("2026-03-03", "first", "2.0.1", serde_json::json!([
+            {"kind":"download_interrupted", "props":{"job":"abc","step":"download"}}
+        ])), since, false));
+        let stats = versions(&events);
+        assert_eq!(stats.iter().map(|(_, v)| v.interrupted).sum::<usize>(), 1);
+        assert_eq!(stats.iter().map(|(_, v)| v.lost).sum::<usize>(), 1);
+        assert_eq!(stats.iter().map(|(_, v)| v.failed).sum::<usize>(), 0);
     }
 
     #[test]

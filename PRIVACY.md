@@ -132,7 +132,11 @@ When telemetry is enabled, the app sends small events describing:
   - `manifest_tool` — the newest manifest ID was fetched for one depot or for
     all at once (from the button, the setting or an update, with how many
     depots changed as a range), or a manifest file was picked for a depot.
-    Never the ID or the file
+    Refreshes include the result and a fixed error label on failure. For
+    successful lookups, the source is Steam or the fallback service. Bulk
+    lookups also report whether the response covered all, some or none of
+    the loaded depots. The CLI reports the same categories when enabled.
+    No app, depot or manifest ID, file name or file content is sent
   - `emu_section_viewed` — a section of the emulator step was opened
     (`files`, `gamedata`, `controller`, `emulator` or `extras`), once per
     section per app start
@@ -226,8 +230,9 @@ or a server message. The set is:
 | `depot_bucket` | that count as a range (`1`, `2`, `3-4`, `5-8`, `9-16`, `17+`) |
 | `duration_bucket` | how long it ran, as a range (`<5s` … `>60m`) |
 | `engine` | `native` or `ddm` (which downloader was used) |
-| `fail_stage` | which step failed — e.g. `source_probe`, `login`, `manifest_code`, `manifest_fetch`, `manifest_decode`, `depot_key`, `cdn_token`, `chunk`, `disk` |
-| `fail_class` | what kind of failure — e.g. `not_found`, `rate_limited`, `http_5xx`, `timeout`, `connect`, `decode`, `io`, `no_sources_configured`, `no_api_key` |
+| `write_mib_s` | For completed native downloads, the approximate rate of newly written, uncompressed data over the whole pipeline including pauses. Only a range is sent (under 1, 1–5, 5–20, 20–50, 50–100 or at least 100 MiB/s). This excludes cached bytes, jobs below 16 MiB or two seconds and jobs with a speed limit at the start or end. Exact speeds and file sizes stay on your device. |
+| `fail_stage` | which step failed — e.g. `preparation`, `source_probe`, `login`, `manifest_code`, `manifest_fetch`, `manifest_decode`, `depot_key`, `cdn_token`, `chunk`, `disk` |
+| `fail_class` | what kind of failure — e.g. `invalid_id`, `invalid_manifest_id`, `worker_failed`, `not_found`, `rate_limited`, `http_5xx`, `timeout`, `connect`, `decode`, `io`, `no_sources_configured`, `no_api_key` |
 | `source_ok` | which *kind* of source worked — `steam_direct`, `depot_source`, `hubcap`, `ryuu`, `manifesthub`, `uploaded`, `cached`. Never the URL |
 | `sources_tried` | which kinds of source were attempted, with counts — so a source that is always tried and never works can be spotted |
 | `server` / `server_fallback` | the download server setting (`auto`, `region` or `custom`) and whether a chosen region or own server had to fall back to Steam's servers. Never the server's address |
@@ -236,7 +241,7 @@ or a server message. The set is:
 | `had_mh_key` | whether a ManifestHub key was set — true or false, never the key |
 | `resumed` | true when the download was resumed from a cancelled one rather than started fresh |
 | `last_stage` | for cancelled and abandoned jobs, the pipeline step it was on |
-| `job` | 8 random bytes generated per download, so a start and its outcome can be matched up. Discarded when the download ends; it links nothing across downloads and nothing to you |
+| `job` | A random value generated for each download. The start, result or interruption share it so the report can count each job once. |
 
 The URLs you configure under Manifest Sources are treated as your data and
 are never transmitted — only the category of source they fall into. The
@@ -256,7 +261,7 @@ it belongs to are never transmitted — only these labels:
 | `variant` | which emulator build was chosen — `regular` or `experimental` |
 | `platforms` | what kind of library was targeted — `windows`, `linux`, `mixed` or `none`. Never a file name |
 | `targets` / `failures` | how many files were touched and how many failed, as ranges (`0`, `1`, `2-3`, `4-10`, `>10`) |
-| `fail_class` | why it failed, from a fixed list: `emu_binary_missing`, `interfaces_failed`, `backup_failed`, `copy_failed`, `settings_write_failed`, `no_parent_dir`, `folder_missing`, `no_backup`, `restore_failed`, `av_blocked`, `release_fetch_failed`, `emu_download_failed`, `unknown` |
+| `fail_class` | why it failed, from a fixed list: `emu_binary_missing`, `interfaces_failed`, `backup_failed`, `copy_failed`, `settings_write_failed`, `no_parent_dir`, `folder_missing`, `no_backup`, `restore_failed`, `av_blocked`, `archive_extract`, `release_fetch_failed`, `emu_download_failed`, `unknown` |
 
 `fail_class` is assigned in the Rust code at the point the error happens, so the
 label can never be derived from — or contain — a file path or a system message.
@@ -316,7 +321,8 @@ goes wrong:
 - `download_interrupted` — a download was still running when the app was
   killed, crashed or the PC turned off. A small marker file is kept while a
   download runs, and the next start reports the engine, the mode, the depot
-  count range and the step it was on.
+  count range, the step it was on and the same random job value as the start.
+  Another running copy of SMD leaves active markers alone.
 
 The settings show a short diagnostic ID (the first 8 characters of the random
 install UUID) when statistics are on. Pasting it into a bug report lets the

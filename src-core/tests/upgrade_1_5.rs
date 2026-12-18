@@ -40,10 +40,30 @@ async fn upgrade_preserves_the_legacy_profile_and_removes_saved_secrets() {
         false
     ));
     prefs.last_seen_version = "2.0.0".into();
+    prefs.telemetry_consent = settings::TelemetryConsent::Declined;
     settings::save_settings(&dir, &prefs).await.unwrap();
-    for _ in 0..2 {
+    for version in ["2.0.0", env!("CARGO_PKG_VERSION")] {
+        if version != "2.0.0" {
+            let mut profile = settings::load_settings(&dir).await;
+            assert!(updater::should_show_whats_new(
+                &profile.last_seen_version,
+                version,
+                false
+            ));
+            profile.last_seen_version = version.into();
+            settings::save_settings(&dir, &profile).await.unwrap();
+        }
         let prefs = settings::load_settings(&dir).await;
-        assert_eq!(prefs.last_seen_version, "2.0.0");
+        assert_eq!(prefs.last_seen_version, version);
+        assert!(!updater::should_show_whats_new(
+            &prefs.last_seen_version,
+            version,
+            false
+        ));
+        assert_eq!(
+            prefs.telemetry_consent,
+            settings::TelemetryConsent::Declined
+        );
         assert_eq!(prefs.language, "de");
         assert_eq!(prefs.game_language, "german");
         assert_eq!(prefs.download_location, "Games");
@@ -72,6 +92,7 @@ async fn upgrade_preserves_the_legacy_profile_and_removes_saved_secrets() {
         assert_eq!(config.depots[0].depot_id, "481");
         assert_eq!(config.depots[0].manifest_id, "777");
         assert!(!config.uses_account());
+        config.validate_manifests(false).unwrap();
         assert!(config.manifest_hub_api_key.is_none());
         let records = install_state::installed(&game);
         assert_eq!(records.len(), 1);
