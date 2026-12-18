@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Steam Manifest Downloader changelog, 1.0.0 to 2.0.0</title>
-<meta name="description" content="Steam Manifest Downloader 2.0.0 release notes and version history from 1.0.0, including fixes, new features and upgrade information.">
+<title>Steam Manifest Downloader changelog, 1.0.0 to 2.0.1</title>
+<meta name="description" content="Steam Manifest Downloader 2.0.1 release notes and version history from 1.0.0, including fixes, new features and upgrade information.">
 <meta name="theme-color" content="#06060A">
 <link rel="canonical" href="https://smd.mcbabel.de/changelog/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Steam Manifest Downloader">
 <meta property="og:locale" content="en_US">
 <meta property="og:title" content="Changelog, Steam Manifest Downloader">
-<meta property="og:description" content="Steam Manifest Downloader 2.0.0 release notes and version history from 1.0.0, including fixes, new features and upgrade information.">
+<meta property="og:description" content="Steam Manifest Downloader 2.0.1 release notes and version history from 1.0.0, including fixes, new features and upgrade information.">
 <meta property="og:url" content="https://smd.mcbabel.de/changelog/">
 <meta property="og:image" content="https://smd.mcbabel.de/og.png">
 <meta property="og:image:width" content="1200">
@@ -19,7 +19,7 @@
 <meta property="og:image:alt" content="Steam Manifest Downloader: download Steam depots from a .lua or .st manifest file or an App ID">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Changelog, Steam Manifest Downloader">
-<meta name="twitter:description" content="Steam Manifest Downloader release notes from 1.0.0 through 2.0.0.">
+<meta name="twitter:description" content="Steam Manifest Downloader release notes from 1.0.0 through 2.0.1.">
 <meta name="twitter:image" content="https://smd.mcbabel.de/og.png">
 <link rel="icon" href="../icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="../apple-touch-icon.png">
@@ -38,7 +38,7 @@
    "name": "Changelog",
    "url": "https://smd.mcbabel.de/changelog/",
    "inLanguage": "en",
-   "dateModified": "2026-12-13",
+   "dateModified": "2026-12-18",
    "about": {
     "@id": "https://smd.mcbabel.de/#app"
    },
@@ -126,17 +126,18 @@
     </div>
 
     <div class="wrap">
-      <p class="kicker hero__kicker"><span class="kicker__idx">00</span> Version history, 1.0.0 to 2.0.0</p>
+      <p class="kicker hero__kicker"><span class="kicker__idx">00</span> Version history, 1.0.0 to 2.0.1</p>
 
       <h1 id="h-log" class="display">
         <span class="ln ln-1">Changelog</span>
-        <span class="ln ln-2"><span class="stroke">[ 10 Versions ]</span></span>
+        <span class="ln ln-2"><span class="stroke">[ 11 Versions ]</span></span>
         <span class="ln ln-3">every change, newest first</span>
       </h1>
 
-      <p class="lead hero__deck">See what changes when you upgrade from 1.5.0 to 2.0.0, including the new desktop interface, download engine options and support for macOS.</p>
+      <p class="lead hero__deck">If a Lua import left a manifest ID blank in 2.0.0, try the same file again in 2.0.1. You can also refresh the other depots without losing the IDs you entered by hand.</p>
 
       <nav class="hero__cta" aria-label="Jump to a version">
+        <a class="btn btn--ghost btn--sm" href="#v201">2.0.1</a>
         <a class="btn btn--ghost btn--sm" href="#v200">2.0.0</a>
         <a class="btn btn--ghost btn--sm" href="#v150">1.5.0</a>
         <a class="btn btn--ghost btn--sm" href="#v143">1.4.3</a>
@@ -152,11 +153,11 @@
       <dl class="facts frame">
         <div class="fact">
           <dt>Latest notes</dt>
-          <dd>2.0.0</dd>
+          <dd>2.0.1</dd>
         </div>
         <div class="fact">
           <dt>Versions listed</dt>
-          <dd>10</dd>
+          <dd>11</dd>
         </div>
         <div class="fact">
           <dt>First release</dt>
@@ -178,9 +179,62 @@
         <span class="chip">newest first</span>
       </div>
       <h2 id="h-rel" class="display-2">Version history</h2>
-      <p class="lead">The notes for 2.0.0 are final. Check the <a href="https://github.com/MCbabel/Steam-Manifest-Downloader/releases/latest">latest stable release</a> for the version available to download.</p>
+      <p class="lead">Check the <a href="https://github.com/MCbabel/Steam-Manifest-Downloader/releases/latest">latest stable release</a> for the version available to download.</p>
 
       <div class="relist">
+
+        <article class="rel frame" id="v201">
+          <div class="rel__head">
+            <h3 class="rel__ver">v2.0.1</h3>
+            <p class="rel__date">Notes prepared <time datetime="2026-12-18">December 18, 2026</time></p>
+          </div>
+          <ul class="log">
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">If a selected depot has no usable manifest ID, SMD tells you which depot to check before the download starts. Choose <strong>Newest manifests</strong>, enter an ID or deselect that depot.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d"><strong>Newest manifests</strong> now tells you when no public manifests match your depots. If the fallback service returns no depot records, SMD tries once more.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">Search now distinguishes a missing entry from a connection failure, a rate limit or a source that refused access.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">If you opt into statistics, SMD reports which service supplied manifest IDs and whether a bulk refresh found matches for all, some or none of the loaded depots. Eligible native downloads also report a speed range. These measurements exclude app, depot and manifest IDs.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">Lua and ST imports now read calls such as <code>setManifestid (11, &apos;123&apos;)</code> even with a space before the opening parenthesis. Manifest IDs can also be unquoted.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">SMD keeps every digit of large 64-bit manifest IDs when reading Steam data. A refresh also checks the owning app for shared depots.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">Bulk refreshes keep IDs you entered and manifest files you selected. A late reply cannot replace your selection after you import the same game again.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">Search suggestions from an earlier query no longer replace the results for your current text.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">Double-clicking a depot checkbox in the terminal now toggles it once.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">Saving settings keeps the notification centred from the first frame. The release notes dialog keeps its rounded corners and shows emoji in colour.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">Opening another copy of SMD no longer reports a running download as interrupted.</p>
+            </li>
+          </ul>
+        </article>
 
         <article class="rel frame" id="v200">
           <div class="rel__head">
@@ -845,7 +899,7 @@
           <span class="chip chip--key">2.0.0</span>
         </div>
         <h2 id="h-get" class="h2-close">Get the latest stable release.</h2>
-        <p class="lead-paper">The release page lists the downloads available for each platform. For macOS, look for the universal DMG or terminal archive in version 2.0.0.</p>
+        <p class="lead-paper">The release page lists the downloads available for each platform. On macOS, choose the universal DMG for the desktop app or the terminal archive for the command line.</p>
         <div class="close__actions">
           <a class="pbtn pbtn--solid" data-stable-download href="https://github.com/MCbabel/Steam-Manifest-Downloader/releases/latest">Get the latest release</a>
           <a class="pbtn pbtn--line" href="../documentation/">Read the documentation</a>
