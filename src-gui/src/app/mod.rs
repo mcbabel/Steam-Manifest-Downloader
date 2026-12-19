@@ -6,6 +6,8 @@ pub mod ui_state;
 mod view;
 pub mod wheel;
 mod window;
+#[cfg(target_os = "linux")]
+mod wayland_drop;
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -42,6 +44,9 @@ pub struct Boot {
 }
 
 pub struct App {
+    #[cfg(target_os = "linux")]
+    wayland_drop: Option<wayland_drop::Listener>,
+    file_hover: bool,
     pub ctx: egui::Context,
     pub tasks: Tasks,
     jobs: Receiver<Job>,
@@ -73,6 +78,18 @@ fn parse_settings(value: Value) -> Settings {
 }
 
 impl App {
+    pub fn native(cc: &eframe::CreationContext<'_>, boot: Boot) -> Self {
+        let app = Self::new(&cc.egui_ctx, boot);
+        #[cfg(target_os = "linux")]
+        {
+            let mut app = app;
+            app.wayland_drop = wayland_drop::Listener::start(cc, app.tasks.clone());
+            app
+        }
+        #[cfg(not(target_os = "linux"))]
+        app
+    }
+
     pub fn new(ctx: &egui::Context, boot: Boot) -> Self {
         crate::fonts::install(ctx);
         if cfg!(target_os = "windows") {
@@ -97,6 +114,9 @@ impl App {
         let mut ui = UiState::default();
         view::declare(&mut ui);
         let mut app = Self {
+            #[cfg(target_os = "linux")]
+            wayland_drop: None,
+            file_hover: false,
             ctx: ctx.clone(),
             tasks,
             jobs,
@@ -260,6 +280,11 @@ impl eframe::App for App {
             self.exit_requested = false;
             self.close_now();
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn on_exit(&mut self) {
+        self.wayland_drop.take();
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {

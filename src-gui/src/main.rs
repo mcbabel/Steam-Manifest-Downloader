@@ -54,7 +54,7 @@ fn main() -> eframe::Result {
             let window = window_handle(cc);
             let platform = Arc::new(smd_gui::platform::Native::new(window, handle.clone()));
             let boot = Boot { backend, events: events_rx, runtime: handle, settings, store, system_locale, platform };
-            Ok(Box::new(App::new(&cc.egui_ctx, boot)))
+            Ok(Box::new(App::native(cc, boot)))
         }),
     )
 }

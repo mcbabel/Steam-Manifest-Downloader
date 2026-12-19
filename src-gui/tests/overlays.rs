@@ -557,3 +557,213 @@ async fn missing_keys_pause_updates_and_queue_without_changing_the_selection() {
     assert!(app.state.queue.is_empty());
     assert!(app.state.job_id.is_none());
 }
+
+#[tokio::test]
+async fn settings_keep_readable_text_and_all_tabs_in_small_windows() {
+    for lang in ["de", "en"] {
+        let ctx = Context::default();
+        let mut app = app(&ctx);
+        app.set_language(lang);
+        app.record_layout = true;
+        app.ui.show("settings-modal");
+        for (width, height) in [(534., 400.), (640., 480.), (800., 600.), (900., 700.), (1200., 800.)] {
+            for (section, control) in [
+                ("downloads", "#folder-style-options."),
+                ("depots", "#target-platform-options."),
+                ("steam", ".account-actions"),
+            ] {
+                logic::settings::show_settings_section(&mut app, section);
+                for _ in 0..6 {
+                    frame_at(&ctx, &mut app, width, height);
+                }
+                let index = app
+                    .layout
+                    .iter()
+                    .position(|r| r.path.split_whitespace().last().unwrap().contains(control))
+                    .unwrap();
+                let text = app.layout[..index]
+                    .iter()
+                    .rev()
+                    .find(|r| r.path.ends_with(".settings-row__text"))
+                    .unwrap()
+                    .rect;
+                let options = app.layout[index].rect;
+                assert!(text.width() >= 290., "{lang} {width} {section}: {text:?}");
+                assert!(
+                    text.bottom() <= options.top() || text.right() <= options.left(),
+                    "{text:?} {options:?}"
+                );
+                assert!(options.right() <= width && options.left() >= 0.);
+                let nav = app
+                    .layout
+                    .iter()
+                    .find(|r| r.path.ends_with(".settings__nav"))
+                    .unwrap()
+                    .rect;
+                let tabs: Vec<_> = app
+                    .layout
+                    .iter()
+                    .filter(|r| r.path.split_whitespace().last().unwrap().contains(".settings__tab"))
+                    .collect();
+                assert_eq!(tabs.len(), 6);
+                for tab in tabs {
+                    assert!(
+                        nav.expand(1.).contains_rect(tab.rect),
+                        "{width} {lang} {nav:?} {:?}",
+                        tab.rect
+                    );
+                }
+                assert!(app.rects["btn-settings-save"].bottom() <= height);
+                let panel = app
+                    .layout
+                    .iter()
+                    .find(|r| r.path.ends_with(".settings__panels"))
+                    .unwrap()
+                    .rect;
+                assert!(
+                    panel.height() > 120. && panel.width() > 320.,
+                    "{width} {lang} {panel:?}"
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn selection_and_key_warning_actions_fit_in_compact_windows() {
+    use smd_gui::app::state::{Depot, ParsedData};
+    for lang in ["de", "en"] {
+        let ctx = Context::default();
+        let mut app = app(&ctx);
+        app.set_language(lang);
+        app.record_layout = true;
+        app.state.set_parsed(Some(ParsedData {
+            main_app_id: "1234567".into(),
+            depots: vec![Depot {
+                depot_id: "1234568".into(),
+                manifest_id: "18446744073709551615".into(),
+                size_bytes: Some(23_000_000_000),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }));
+        app.state.depot_order = vec!["1234568".into()];
+        app.state.selected_depots.insert("1234568".into());
+        logic::steps::go_to_step(&mut app, 2);
+        logic::select::update_download_button(&mut app);
+        for id in ["btn-auto-select", "btn-auto-select-dlc"] {
+            app.ui.show(id);
+        }
+        for (width, height) in [(534., 400.), (640., 480.), (800., 600.), (900., 700.)] {
+            for _ in 0..7 {
+                frame_at(&ctx, &mut app, width, height);
+            }
+            for id in [
+                "btn-back",
+                "btn-queue-add",
+                "btn-download",
+                "btn-select-all",
+                "btn-latest-manifests",
+                "btn-deselect-all",
+                "depotSearch",
+            ] {
+                let r = app.rects[id];
+                assert!(
+                    r.left() >= 0. && r.right() <= width && r.width() > 0.,
+                    "{lang} {width} {id} {r:?}"
+                );
+            }
+            assert!(app.rects["depotSearch"].width() >= 260.);
+            assert!(!app.rects["btn-download"].intersects(app.rects["btn-queue-add"]));
+            logic::select::start_download(&mut app);
+            for _ in 0..7 {
+                frame_at(&ctx, &mut app, width, height);
+            }
+            for id in ["btn-confirm-yes", "btn-confirm-no", "confirm-modal-body"] {
+                let r = app.rects[id];
+                assert!(
+                    r.left() >= 0. && r.right() <= width && r.bottom() <= height && r.top() >= 0.,
+                    "{id} {r:?}"
+                );
+            }
+            assert!(!app.rects["btn-confirm-yes"].intersects(app.rects["btn-confirm-no"]));
+            logic::ui::answer(&mut app, "confirm-modal", false);
+        }
+    }
+}
+
+#[tokio::test]
+async fn file_drops_use_the_upload_flow_and_leave_open_dialogs_alone() {
+    use std::path::Path;
+    #[derive(Debug)]
+    struct DropFile;
+    impl egui::DroppedFile for DropFile {
+        fn path(&self) -> &Path {
+            Path::new("/test/Spiel mit Ä.LUA")
+        }
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            unreachable!()
+        }
+    }
+
+    struct Import;
+    impl Backend for Import {
+        fn invoke(&self, name: &str, args: Value) -> BoxFuture<Reply> {
+            if name == "parse_lua_file" {
+                assert_eq!(args["path"], "/test/Spiel mit Ä.LUA");
+                return Box::pin(async {
+                    Ok(json!({"main_app_id":480,"depots":[{"depot_id":481,"manifest_id":"123"}]}))
+                });
+            }
+            Box::pin(std::future::pending())
+        }
+    }
+
+    let ctx = Context::default();
+    let mut app = app_with_backend(&ctx, Arc::new(Import));
+    let drop_file = |app: &mut App| {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(800., 600.))),
+            dropped_files: vec![Arc::new(DropFile)],
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| app.ui(ui)).textures_delta.clear();
+    };
+    logic::steps::switch_tab(&mut app, "search");
+    app.ui.show("settings-modal");
+    drop_file(&mut app);
+    assert_eq!(app.state.mode, "search");
+    assert!(app.ui.hidden("upload-loading"));
+    app.ui.hide("settings-modal");
+    drop_file(&mut app);
+    for _ in 0..6 {
+        tokio::task::yield_now().await;
+        frame(&ctx, &mut app, 800.);
+    }
+    assert_eq!(app.state.current_step, 2);
+    assert_eq!(app.state.mode, "upload");
+    assert_eq!(app.state.depot_order, ["481"]);
+    let serial = app.state.parsed_serial;
+    drop_file(&mut app);
+    tokio::task::yield_now().await;
+    frame(&ctx, &mut app, 800.);
+    assert_eq!(app.state.parsed_serial, serial);
+}
+
+#[tokio::test]
+async fn fractional_zoom_keeps_settings_aligned() {
+    let ctx = Context::default();
+    let mut app = app(&ctx);
+    app.ui.show("settings-modal");
+    logic::settings::show_settings_section(&mut app, "downloads");
+    for zoom in [1.2, 1.25, 1.5] {
+        ctx.set_zoom_factor(zoom);
+        for _ in 0..7 {
+            frame_at(&ctx, &mut app, 900. / zoom, 700. / zoom);
+        }
+        let output = frame_at(&ctx, &mut app, 900. / zoom, 700. / zoom);
+        let unaligned = output.shapes.iter().filter(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == "Unaligned")).count();
+        assert_eq!(unaligned, 0, "zoom {zoom}");
+        assert!(app.rects["btn-settings-save"].bottom() <= 700. / zoom);
+    }
+}

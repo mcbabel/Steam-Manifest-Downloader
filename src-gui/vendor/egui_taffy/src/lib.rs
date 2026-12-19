@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
+use egui::emath::GuiRounding;
 use egui::util::IdTypeMap;
 use egui::{AsIdSalt, Pos2, Response, Ui, UiBuilder};
 use parking_lot::{ArcMutexGuard, RawMutex};
@@ -403,7 +404,7 @@ impl Tui {
             self.current_rect
         } else {
             full_container_without_border
-        };
+        }.round_ui();
 
         self.current_id = id;
         self.current_node = Some(node_id);
@@ -538,7 +539,7 @@ impl Tui {
                     let snapped = Pos2::new(
                         (rect.min.x * scale).round() / scale,
                         (rect.min.y * scale).round() / scale,
-                    );
+                    ).round_ui();
                     let nudge = snapped - rect.min;
                     let rect = rect.translate(nudge);
                     let mut offset = -viewport_rect.min.to_vec2() + nudge;
@@ -640,7 +641,7 @@ impl Tui {
             let taffy_container = &tui.taffy_container;
 
             let mut ui_builder = UiBuilder::new()
-                .max_rect(taffy_container.full_container_without_border_and_padding());
+                .max_rect(taffy_container.full_container_without_border_and_padding().round_ui());
             if taffy_container.first_frame {
                 ui_builder = ui_builder.sizing_pass().invisible();
             }
