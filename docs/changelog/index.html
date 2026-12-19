@@ -38,7 +38,7 @@
    "name": "Changelog",
    "url": "https://smd.mcbabel.de/changelog/",
    "inLanguage": "en",
-   "dateModified": "2026-12-18",
+   "dateModified": "2026-12-19",
    "about": {
     "@id": "https://smd.mcbabel.de/#app"
    },
@@ -134,7 +134,7 @@
         <span class="ln ln-3">every change, newest first</span>
       </h1>
 
-      <p class="lead hero__deck">If a Lua import left a manifest ID blank in 2.0.0, try the same file again in 2.0.1. You can also refresh the other depots without losing the IDs you entered by hand.</p>
+      <p class="lead hero__deck">Version 2.0.1 lets you retry a Steam library entry without recreating your Windows shortcuts. It also checks for missing depot keys before a download starts and fixes manifest IDs in Lua imports.</p>
 
       <nav class="hero__cta" aria-label="Jump to a version">
         <a class="btn btn--ghost btn--sm" href="#v201">2.0.1</a>
@@ -186,9 +186,13 @@
         <article class="rel frame" id="v201">
           <div class="rel__head">
             <h3 class="rel__ver">v2.0.1</h3>
-            <p class="rel__date">Notes prepared <time datetime="2026-12-18">December 18, 2026</time></p>
+            <p class="rel__date">Notes updated <time datetime="2026-12-19">December 19, 2026</time></p>
           </div>
           <ul class="log">
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">Before you start a download or update, or add it to the queue, SMD lists up to five selected depots with missing keys. You can review your selection or continue. The CLI warns without waiting for input.</p>
+            </li>
             <li>
               <span class="tag tag--chg">Changed</span>
               <p class="log__d">If a selected depot has no usable manifest ID, SMD tells you which depot to check before the download starts. Choose <strong>Newest manifests</strong>, enter an ID or deselect that depot.</p>
@@ -203,7 +207,19 @@
             </li>
             <li>
               <span class="tag tag--chg">Changed</span>
-              <p class="log__d">If you opt into statistics, SMD reports which service supplied manifest IDs and whether a bulk refresh found matches for all, some or none of the loaded depots. Eligible native downloads also report a speed range. These measurements exclude app, depot and manifest IDs.</p>
+              <p class="log__d">If you opt into statistics, SMD reports which service supplied manifest IDs and whether a bulk refresh found matches for all, some or none of the loaded depots. Eligible native downloads also report a speed range. Missing key counts are grouped into ranges. These measurements exclude app, depot and manifest IDs.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">With statistics enabled, SMD distinguishes requests to close Steam from failed library entries. Patch reports also separate command errors from failures on individual files.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">On Windows, creating a desktop or Start menu shortcut no longer counts as success for the Steam library entry. Retry just the Steam step with the executable you chose. If Steam is running, close it yourself or let SMD close and restart it.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">SMD backs up existing entries before replacing <code>shortcuts.vdf</code>. If it cannot read, parse or back up the file, the original stays in place.</p>
             </li>
             <li>
               <span class="tag tag--fix">Fixed</span>
