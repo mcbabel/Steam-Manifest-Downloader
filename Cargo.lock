@@ -5986,6 +5986,8 @@ dependencies = [
 name = "smd-gui"
 version = "2.0.1"
 dependencies = [
+ "calloop 0.14.5",
+ "calloop-wayland-source 0.4.1",
  "chrono",
  "dirs",
  "eframe",
@@ -6008,7 +6010,9 @@ dependencies = [
  "smd-core",
  "sys-locale",
  "tokio",
+ "url",
  "uuid",
+ "wayland-client",
  "windows 0.101.0",
  "winresource",
  "zbus 6.6.0",

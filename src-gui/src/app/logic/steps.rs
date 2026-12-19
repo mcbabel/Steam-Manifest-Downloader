@@ -366,12 +366,20 @@ pub fn fill(app: &mut App, id: &'static str, dom: &mut Dom<'_>) -> bool {
 }
 
 fn dropped_files(app: &mut App, ctx: &egui::Context) {
-    let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
+    let hovering = app.file_hover || ctx.input(|i| !i.raw.hovered_files.is_empty());
     app.ui.set_class("drop-zone", "drag-over", hovering);
     let dropped = ctx.input(|i| i.raw.dropped_files.first().map(|file| file.path().to_string_lossy().to_string()));
     if let Some(path) = dropped.filter(|path| !path.is_empty()) {
-        handle_file_path(app, path, None);
+        import_drop(app, path);
     }
+}
+
+pub(crate) fn import_drop(app: &mut App, path: String) {
+    if app.state.current_step != 1 || ui::topmost_visible_dialog(app).is_some() {
+        return;
+    }
+    switch_tab(app, "upload");
+    handle_file_path(app, path, None);
 }
 
 pub fn frame(app: &mut App, ctx: &egui::Context) {

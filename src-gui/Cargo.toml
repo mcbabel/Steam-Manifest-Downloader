@@ -43,6 +43,10 @@ raw-window-handle = "0.6"
 rusqlite = { version = "0.44", features = ["bundled"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+calloop = "0.14"
+calloop-wayland-source = "0.4"
+url = "2"
+wayland-client = { version = "0.31", features = ["system", "dlopen"] }
 zbus = { version = "6", default-features = false, features = ["tokio"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
