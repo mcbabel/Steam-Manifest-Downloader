@@ -204,7 +204,7 @@ impl App {
     }
 
     fn with_download_context(&self, kind: &str, props: Option<serde_json::Value>) -> Option<serde_json::Value> {
-        const KEYS: &[&str] = &["mode", "selection", "source", "queue", "dlc", "custom_manifest", "resume_mode", "source_count", "had_mh_key", "engine", "account", "branch"];
+        const KEYS: &[&str] = &["mode", "selection", "source", "queue", "dlc", "custom_manifest", "resume_mode", "source_count", "had_mh_key", "engine", "account", "branch", "keyless"];
         let Ok(mut ctx) = self.dl_context.lock() else {
             return props;
         };
@@ -1341,7 +1341,8 @@ impl App {
         ];
         if self.shortcut_supported {
             steps.push((Step::Shortcut, t("steps.shortcut")));
-        } else if self.steam_install.is_some() {
+        }
+        if self.steam_install.is_some() && (!self.shortcut_supported || self.wiz.step == Step::SteamLibrary || self.wiz.steam_done) {
             steps.push((Step::SteamLibrary, t("steps.steamLibrary")));
         }
         steps.push((Step::Emulator, t("steps.emulator")));

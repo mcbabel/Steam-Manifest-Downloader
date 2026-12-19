@@ -397,6 +397,17 @@ fn is_numeric(s: &str) -> bool {
 
 type PlannedDepot = (String, Option<String>, Option<String>, Option<u64>);
 
+fn fill_missing_keys(depots: &mut [PlannedDepot], keys: &HashMap<String, String>) -> usize {
+    let mut found = 0;
+    for (id, _, key, _) in depots {
+        if key.as_deref().is_none_or(|value| value.trim().is_empty()) {
+            *key = keys.get(id).filter(|k| !k.trim().is_empty()).cloned();
+            found += usize::from(key.is_some());
+        }
+    }
+    found
+}
+
 struct Plan {
     app_id: String,
     depots: Vec<PlannedDepot>,
@@ -785,9 +796,9 @@ pub async fn download(dir: PathBuf, args: DownloadArgs) -> i32 {
                     &meta,
                     &candidates,
                     |id| {
-                        from_account
-                            || plan.depots.iter().any(|(d, _, key, _)| d == id && key.is_some())
-                            || plan.key_vdf.as_ref().is_some_and(|k| k.contains_key(id))
+                        args.uses_account()
+                            || plan.depots.iter().any(|(d, _, key, _)| d == id && key.as_deref().is_some_and(|k| !k.trim().is_empty()))
+                            || plan.key_vdf.as_ref().and_then(|keys| keys.get(id)).is_some_and(|k| !k.trim().is_empty())
                     },
                     &prefs,
                 );
@@ -816,13 +827,7 @@ pub async fn download(dir: PathBuf, args: DownloadArgs) -> i32 {
         let path = crate::ui::file_browser::expand_tilde(&file.to_string_lossy());
         match smd_core::ops::files::read_key_file(&path.to_string_lossy()).await {
             Ok(keys) => {
-                let mut found = 0;
-                for (id, _, key, _) in chosen.iter_mut().filter(|(_, _, k, _)| k.is_none()) {
-                    if let Some(k) = keys.get(id) {
-                        *key = Some(k.clone());
-                        found += 1;
-                    }
-                }
+                let found = fill_missing_keys(&mut chosen, &keys);
                 cli_emit("key_file_used", serde_json::json!({ "found": found, "where": "cli" })).await;
                 if !args.json {
                     errln!("{}", tf("tui.cli.keyFileUsed", &[("found", &found)]));
@@ -834,21 +839,18 @@ pub async fn download(dir: PathBuf, args: DownloadArgs) -> i32 {
             }
         }
     }
-    let keyless: Vec<String> = chosen
+    if let Some(keys) = &plan.key_vdf {
+        fill_missing_keys(&mut chosen, keys);
+    }
+    let mut keyless: Vec<String> = chosen
         .iter()
-        .filter(|(id, _, key, _)| key.is_none() && !plan.key_vdf.as_ref().is_some_and(|k| k.contains_key(id)))
+        .filter(|(_, _, key, _)| key.as_deref().is_none_or(|k| k.trim().is_empty()))
         .filter(|(id, ..)| !redist_ids.contains(id))
         .map(|(id, ..)| id.clone())
         .collect();
     if args.steam_keys && !keyless.is_empty() {
         let local = smd_core::services::steam_local_keys::read(&keyless).await;
-        for (id, _, key, _) in chosen.iter_mut() {
-            if key.is_none() {
-                if let Some(k) = local.keys.get(id) {
-                    *key = Some(k.clone());
-                }
-            }
-        }
+        fill_missing_keys(&mut chosen, &local.keys);
         cli_emit("steam_keys_used", serde_json::json!({ "found": local.keys.len(), "missing": keyless.len() - local.keys.len() })).await;
         if !args.json {
             let msg = if local.steam_found {
@@ -858,8 +860,12 @@ pub async fn download(dir: PathBuf, args: DownloadArgs) -> i32 {
             };
             errln!("{}", msg);
         }
-    } else if !keyless.is_empty() && !from_account && !args.json {
-        errln!("{}", t("tui.cli.steamKeysHint"));
+        keyless.retain(|id| !local.keys.contains_key(id));
+    }
+    if !keyless.is_empty() && !args.uses_account() && !args.json && !args.list {
+        let ids = keyless.iter().map(String::as_str).collect::<Vec<_>>();
+        let preview = smd_core::ops::download::depot_list_preview(&ids);
+        errln!("{}", tf("tui.cli.missingKeys", &[("ids", &preview)]));
     }
 
     let title = match &plan.game_name {
@@ -874,7 +880,7 @@ pub async fn download(dir: PathBuf, args: DownloadArgs) -> i32 {
                     "depotId": id,
                     "manifestId": pins.get(id).or(manifest.as_ref()),
                     "sizeBytes": size,
-                    "hasKey": key.is_some(),
+                    "hasKey": key.as_deref().is_some_and(|k| !k.trim().is_empty()),
                 })
             })
             .collect();
@@ -912,7 +918,7 @@ pub async fn download(dir: PathBuf, args: DownloadArgs) -> i32 {
                 .unwrap_or("N/A"),
             size.map(|s| format!("  {}", fmt_bytes(s)))
                 .unwrap_or_default(),
-            if key.is_none() && !from_account {
+            if key.as_deref().is_none_or(|k| k.trim().is_empty()) && !args.uses_account() && !redist_ids.contains(id) {
                 format!("  {}", t("tui.cli.noKeyInFile"))
             } else {
                 String::new()
@@ -1031,6 +1037,8 @@ pub async fn download(dir: PathBuf, args: DownloadArgs) -> i32 {
     let mut ctx = serde_json::Map::new();
     for (k, v) in [
         ("job", serde_json::json!(job_tag)),
+        ("keyless", serde_json::json!(config.keyless_bucket())),
+        ("account", serde_json::json!(config.uses_account())),
         ("engine", serde_json::json!(if settings.use_native_downloader { "native" } else { "ddm" })),
         ("source_count", serde_json::json!(settings.depot_sources.len())),
         ("had_mh_key", serde_json::json!(config.manifest_hub_api_key.is_some())),
@@ -1733,4 +1741,25 @@ pub async fn branches(dir: PathBuf, args: BranchesArgs) -> i32 {
         outln!("{}", t("tui.cli.branchesHintLogin"));
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn supplied_keys_take_precedence_over_source_fallbacks() {
+        let mut chosen = vec![
+            ("11".into(), None, Some("import".into()), None),
+            ("12".into(), None, None, None),
+            ("13".into(), None, Some(" ".into()), None),
+        ];
+        let file = [("11".into(), "file".into()), ("12".into(), "file".into())].into();
+        let fallback = [("12".into(), "source".into()), ("13".into(), "source".into())].into();
+        assert_eq!(fill_missing_keys(&mut chosen, &file), 1);
+        assert_eq!(fill_missing_keys(&mut chosen, &fallback), 1);
+        assert_eq!(chosen[0].2.as_deref(), Some("import"));
+        assert_eq!(chosen[1].2.as_deref(), Some("file"));
+        assert_eq!(chosen[2].2.as_deref(), Some("source"));
+    }
 }

@@ -26,6 +26,34 @@ pub struct ShortcutAdded {
 
 pub const STEAM_RUNNING_ERROR: &str = "STEAM_RUNNING";
 
+pub fn library_event(from_shortcuts: bool, close_requested: bool, result: &Result<ShortcutAdded, String>) -> serde_json::Value {
+    let from = if from_shortcuts { "shortcuts" } else { "step" };
+    let mut event = match result {
+        Ok(added) => serde_json::json!({
+            "ok": true, "outcome": "complete", "restarted": added.steam_restarted,
+            "grid": !added.grid_files.is_empty(),
+        }),
+        Err(error) if error == STEAM_RUNNING_ERROR => serde_json::json!({"outcome": "needs_confirmation"}),
+        Err(error) => {
+            let class = match error.as_str() {
+                e if e.starts_with("Could not ask Steam to close:") => "close_failed",
+                e if e.starts_with("Steam did not close within") => "close_timeout",
+                e if e.starts_with("read shortcuts.vdf:") => "read_failed",
+                e if e.starts_with("parse existing shortcuts.vdf:") => "parse_failed",
+                e if e.starts_with("backup shortcuts.vdf:") => "backup_failed",
+                e if e.starts_with("write shortcuts.vdf:") || e.starts_with("create config dir:") => "write_failed",
+                e if e.starts_with("Steam was found in ") => "no_user",
+                e if e.starts_with("Folder not found:") || e.starts_with("No Steam installation") || e.starts_with("Steam was not found") => "not_found",
+                _ => "unknown",
+            };
+            serde_json::json!({"ok": false, "outcome": "failed", "fail_class": class})
+        }
+    };
+    event["from"] = from.into();
+    event["close_requested"] = close_requested.into();
+    event
+}
+
 #[derive(Debug, Clone)]
 enum VdfNode {
     Object(Vec<(String, VdfNode)>),
@@ -82,7 +110,7 @@ fn read_object(bytes: &[u8], pos: &mut usize) -> Result<Vec<(String, VdfNode)>, 
             other => return Err(format!("unknown vdf tag {:#x} at {}", other, *pos - 1)),
         }
     }
-    Ok(entries)
+    Err("unexpected eof while reading shortcuts".into())
 }
 
 fn write_cstring(out: &mut Vec<u8>, s: &str) {
@@ -504,9 +532,7 @@ pub fn retarget_shortcuts_in(path: &Path, from_exe: &str, to_exe: &str) -> Resul
         changed += 1;
     }
     if changed > 0 {
-        let backup = path.with_extension("vdf.bak");
-        let _ = std::fs::copy(path, &backup);
-        std::fs::write(path, serialize_shortcuts(&entries)).map_err(|e| format!("write shortcuts.vdf: {}", e))?;
+        write_shortcuts(path, &bytes, &serialize_shortcuts(&entries))?;
     }
     Ok(changed)
 }
@@ -554,7 +580,11 @@ pub fn add_or_replace_shortcut(
         .join("config")
         .join("shortcuts.vdf");
 
-    let existing_bytes = std::fs::read(&shortcuts_path).unwrap_or_default();
+    let existing_bytes = match std::fs::read(&shortcuts_path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(format!("read shortcuts.vdf: {}", e)),
+    };
     let mut entries = if existing_bytes.is_empty() {
         Vec::new()
     } else {
@@ -585,13 +615,21 @@ pub fn add_or_replace_shortcut(
         std::fs::create_dir_all(parent)
             .map_err(|e| format!("create config dir: {}", e))?;
     }
-    if shortcuts_path.exists() {
-        let backup = shortcuts_path.with_extension("vdf.bak");
-        let _ = std::fs::copy(&shortcuts_path, &backup);
-    }
-    std::fs::write(&shortcuts_path, &bytes)
-        .map_err(|e| format!("write shortcuts.vdf: {}", e))?;
+    write_shortcuts(&shortcuts_path, &existing_bytes, &bytes)?;
     Ok(appid)
+}
+
+fn write_shortcuts(shortcuts_path: &Path, existing_bytes: &[u8], bytes: &[u8]) -> Result<(), String> {
+    if !existing_bytes.is_empty() {
+        std::fs::write(shortcuts_path.with_extension("vdf.bak"), existing_bytes)
+            .map_err(|e| format!("backup shortcuts.vdf: {}", e))?;
+    }
+    let tmp = shortcuts_path.with_extension(format!("vdf.{}.tmp", uuid::Uuid::new_v4()));
+    if let Err(e) = std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, shortcuts_path)) {
+        let _ = std::fs::remove_file(tmp);
+        return Err(format!("write shortcuts.vdf: {}", e));
+    }
+    Ok(())
 }
 
 fn image_ext(url: &str) -> Option<&'static str> {
@@ -844,7 +882,10 @@ pub async fn add_to_steam_library(
         shutdown_steam(&steam_dir).await?;
     }
 
-    add_or_replace_shortcut(
+    if is_steam_running() {
+        return Err(STEAM_RUNNING_ERROR.to_string());
+    }
+    let written = add_or_replace_shortcut(
         &steam_dir,
         &install.user_id3,
         app_name,
@@ -852,9 +893,10 @@ pub async fn add_to_steam_library(
         start_dir,
         &icon,
         launch_options,
-    )?;
+    );
 
     let steam_restarted = running && start_steam(&steam_dir).is_ok();
+    written?;
 
     let _ = Utc::now();
     Ok(ShortcutAdded {
@@ -869,6 +911,53 @@ pub async fn add_to_steam_library(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn library_prompt_is_not_a_failure_and_events_contain_no_paths() {
+        let prompt = library_event(true, false, &Err(STEAM_RUNNING_ERROR.into()));
+        assert_eq!(prompt["outcome"], "needs_confirmation");
+        assert!(prompt.get("ok").is_none());
+        for (error, class) in [
+            ("Steam did not close within 30 seconds.", "close_timeout"),
+            ("parse existing shortcuts.vdf: secret", "parse_failed"),
+            ("write shortcuts.vdf: secret", "write_failed"),
+            ("unexpected secret", "unknown"),
+        ] {
+            let event = library_event(true, true, &Err(error.into()));
+            assert_eq!(event["fail_class"], class);
+            assert_eq!(event["ok"], false);
+            assert!(!event.to_string().contains("secret"));
+        }
+    }
+
+    #[test]
+    fn library_write_keeps_previous_entries_and_rejects_bad_files() {
+        let root = std::env::temp_dir().join(format!("smd-library-{}", uuid::Uuid::new_v4()));
+        let path = root.join("userdata/10/config/shortcuts.vdf");
+        let backup = path.with_extension("vdf.bak");
+        let add = |name| add_or_replace_shortcut(&root, "10", name, "app.exe", "", "", "");
+        add("First").unwrap();
+        let first = std::fs::read(&path).unwrap();
+        add("Second").unwrap();
+        assert_eq!(std::fs::read(&backup).unwrap(), first);
+        add("Second").unwrap();
+        let good = std::fs::read(&path).unwrap();
+        assert_eq!(parse_shortcuts(&good).unwrap().len(), 2);
+        std::fs::remove_file(&backup).unwrap();
+        std::fs::create_dir(&backup).unwrap();
+        assert!(add("Third").unwrap_err().starts_with("backup shortcuts.vdf:"));
+        assert_eq!(std::fs::read(&path).unwrap(), good);
+        std::fs::remove_dir(&backup).unwrap();
+        for bad in [b"invalid".as_slice(), &good[..good.len()-2]] {
+            std::fs::write(&path, bad).unwrap();
+            assert!(add("Third").unwrap_err().starts_with("parse existing shortcuts.vdf:"));
+            assert_eq!(std::fs::read(&path).unwrap(), bad);
+        }
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(add("Third").unwrap_err().starts_with("read shortcuts.vdf:"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn registry_paths_preserve_unicode_and_spaces() {

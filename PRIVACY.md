@@ -66,8 +66,13 @@ When telemetry is enabled, the app sends small events describing:
     or `release_page`)
   - `update_dismissed` — how the update dialog was answered (`later`, `skip`,
     `github` or `release_page`)
-  - `library_added` — a game was added to the Steam library, whether it worked
-    and whether Steam was restarted
+  - `library_added` — whether the request came from shortcut creation or
+    the library step. A prompt to close Steam is recorded separately from a
+    successful or failed attempt. Reports include whether closing Steam was
+    requested, whether Steam restarted and whether artwork was available.
+    Errors use fixed categories such as detection, shutdown, parsing, backup
+    or writing. No executable path, Steam user ID, game name or error text
+    is included.
   - `game_launched` — a game was started from the history, and how (`steam`,
     `wine`, `native` or `direct`)
   - `proxy_tested` — the proxy test ran, with the proxy type (`none`, `http`,
@@ -209,7 +214,7 @@ label like `german`, or a platform list like `windows,linux`).
 | `source` | `upload`, `search`, `hubcap` or `ryuu` |
 | `queue` | whether it ran from the download queue |
 | `dlc` | whether DLC was included |
-| `keyless` | how many selected depots had no decryption key, as a range |
+| `keyless` | number of selected depots without a supplied key at the start, as a range, on desktop, terminal and CLI. Account or source lookups may still supply a key later. |
 | `custom_manifest` | whether a manifest ID was entered by hand |
 | `account` | whether the download used your own Steam account |
 | `branch` | `public`, `other` or `password`: the kind of branch, never its name |
@@ -261,7 +266,8 @@ it belongs to are never transmitted — only these labels:
 | `variant` | which emulator build was chosen — `regular` or `experimental` |
 | `platforms` | what kind of library was targeted — `windows`, `linux`, `mixed` or `none`. Never a file name |
 | `targets` / `failures` | how many files were touched and how many failed, as ranges (`0`, `1`, `2-3`, `4-10`, `>10`) |
-| `fail_class` | why it failed, from a fixed list: `emu_binary_missing`, `interfaces_failed`, `backup_failed`, `copy_failed`, `settings_write_failed`, `no_parent_dir`, `folder_missing`, `no_backup`, `restore_failed`, `av_blocked`, `archive_extract`, `release_fetch_failed`, `emu_download_failed`, `unknown` |
+| `fail_stage` | For patch failures, whether the command failed (`command`) or returned a failure for an individual file (`target`). |
+| `fail_class` | why it failed, from a fixed list: `emu_binary_missing`, `interfaces_failed`, `backup_failed`, `copy_failed`, `settings_write_failed`, `no_parent_dir`, `folder_missing`, `no_backup`, `restore_failed`, `av_blocked`, `archive_extract`, `cache_write_failed`, `bundled_copy_failed`, `release_fetch_failed`, `emu_download_failed`, `unknown` |
 
 `fail_class` is assigned in the Rust code at the point the error happens, so the
 label can never be derived from — or contain — a file path or a system message.

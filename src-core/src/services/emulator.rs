@@ -936,9 +936,13 @@ pub fn patch_error_class(error: &str) -> &'static str {
         "av_blocked"
     } else if error.starts_with("7z decompress:") || error.starts_with("tar unpack:") || error.starts_with("bzip2 decompress:") {
         "archive_extract"
+    } else if ["create cache dir:", "create archive:", "write archive:", "flush archive:", "finalize archive:", "write extracted marker:"].iter().any(|prefix| error.starts_with(prefix)) {
+        "cache_write_failed"
+    } else if error.starts_with("copy bundled archive ") {
+        "bundled_copy_failed"
     } else if error.contains("GitHub") {
         "release_fetch_failed"
-    } else if error.contains("download returned HTTP") {
+    } else if error.starts_with("download failed:") || error.starts_with("chunk:") || error.contains("download returned HTTP") {
         "emu_download_failed"
     } else {
         "unknown"
@@ -2032,5 +2036,8 @@ mod archive_error_tests {
         assert!(!is_antivirus_block(&sevenz_rust2::Error::ChecksumVerificationFailed));
         assert_eq!(patch_error_class("7z decompress: antivirus/AV_BLOCKED.zip"), "archive_extract");
         assert_eq!(patch_error_class("AV_BLOCKED: security event"), "av_blocked");
+        assert_eq!(patch_error_class("write archive: disk full"), "cache_write_failed");
+        assert_eq!(patch_error_class("copy bundled archive /private/GitHub: denied"), "bundled_copy_failed");
+        assert_eq!(patch_error_class("chunk: timeout"), "emu_download_failed");
     }
 }

@@ -135,6 +135,8 @@
     "manifestHubAfterFailure": "Das gewählte Manifest war nicht verfügbar. Prüfe zuerst die Manifest-ID. Ein ManifestHub-Key ist optional.",
     "updateNotice": "Update-Modus: Der Download geht nach <strong>{path}</strong>. Es werden nur geänderte Dateien geladen, aus dem Spiel entfernte Dateien gelöscht und bereits aktuelle Depots übersprungen.",
     "downloadSelected": "Auswahl herunterladen",
+    "missingKeyBody": "Für diese Depots fehlt noch ein Schlüssel: {ids}. Liefert die Quelle die Schlüssel nicht, kann der Download unvollständig bleiben. Prüfe deine Auswahl oder fahre trotzdem fort.",
+    "continueWithMissingKeys": "Trotzdem fortfahren",
     "selectedMissingKeys": "Schlüssel fehlen bei {missing} von {selected} gewählten Depots",
     "depotsFound": "{count} Depot(s) gefunden",
     "customManifestPlaceholder": "Eigene Manifest-ID (optional)",

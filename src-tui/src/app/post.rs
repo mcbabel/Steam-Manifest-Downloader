@@ -8,7 +8,7 @@ use crate::i18n::{t, tf};
 use crate::theme;
 use crate::ui::widgets::{self, Btn, ButtonSpec, InputSpec, Tone};
 use crate::ui::{take_bottom, Ctx, Fid, ScrollView};
-use smd_core::services::steam_library::STEAM_RUNNING_ERROR;
+use smd_core::services::steam_library::{library_event, STEAM_RUNNING_ERROR};
 
 pub fn derive_start_dir(exe: &str) -> String {
     let idx = exe.rfind(['/', '\\']);
@@ -40,6 +40,11 @@ impl App {
     }
 
     pub(super) fn go_to_steam_step(&mut self) {
+        self.prepare_steam_step();
+        self.detect_executables();
+    }
+
+    fn prepare_steam_step(&mut self) {
         self.wiz.step = Step::SteamLibrary;
         self.wiz.steam_done = false;
         self.wiz.steam_running = false;
@@ -50,7 +55,6 @@ impl App {
         self.wiz.steam_launch.clear();
         self.wiz.post_scroll = 0;
         self.focus = None;
-        self.detect_executables();
     }
 
     fn detect_executables(&mut self) {
@@ -88,6 +92,9 @@ impl App {
     }
 
     pub(super) fn dispatch_post(&mut self, a: &Action) -> bool {
+        if (self.wiz.shortcut_busy || self.wiz.steam_busy) && matches!(a, Action::CreateShortcuts | Action::ShortcutNext | Action::SteamAdd | Action::SteamNext | Action::SteamCloseAndAdd) {
+            return true;
+        }
         match a {
             Action::PickExe(i) => {
                 if let Some(e) = self.wiz.exes.get(*i) {
@@ -142,33 +149,13 @@ impl App {
         }
         let name = self.wiz.game_name.clone().unwrap_or_else(|| "Game".into());
         let also_steam = self.wiz.shortcut_steam && self.steam_install.is_some();
-        let app_id = self.wiz.main_app_id().unwrap_or_default();
-        let steam_name = self
-            .wiz
-            .game_name
-            .clone()
-            .unwrap_or_else(|| format!("App {}", app_id));
         self.wiz.shortcut_busy = true;
-        let core = self.core.clone();
         self.spawn(async move {
             let r = smd_core::ops::shortcuts::create_shortcuts(exe.clone(), name, None, desktop, start).await;
-            let steam = if also_steam && !app_id.is_empty() {
-                Some(
-                    smd_core::services::steam_library::add_to_steam_library(
-                        &core.http_client,
-                        &app_id,
-                        &steam_name,
-                        &exe,
-                        &derive_start_dir(&exe),
-                        "",
-                        false,
-                    )
-                    .await,
-                )
-            } else {
-                None
-            };
             apply(move |app| {
+                if app.wiz.step != Step::Shortcut || !app.wiz.shortcut_busy {
+                    return;
+                }
                 app.wiz.shortcut_busy = false;
                 let mut msgs = Vec::new();
                 let mut ok = false;
@@ -190,20 +177,10 @@ impl App {
                     }
                     Err(e) => msgs.push(e),
                 }
-                match &steam {
-                    Some(Ok(added)) => app.emit("library_added", Some(serde_json::json!({ "from": "shortcuts", "ok": true, "restarted": false, "grid": !added.grid_files.is_empty() }))),
-                    Some(Err(_)) => app.emit("library_added", Some(serde_json::json!({ "from": "shortcuts", "ok": false }))),
-                    None => {}
-                }
-                match steam {
-                    Some(Ok(added)) => msgs.push(format!(
-                        "{} ({})",
-                        tf(steam_success_key(&added), &[("name", &steam_name)]),
-                        tf("steamLibrary.gridArtCount", &[("count", &added.grid_files.len())])
-                    )),
-                    Some(Err(e)) if e == STEAM_RUNNING_ERROR => msgs.push(t("steamLibrary.steamRunning")),
-                    Some(Err(e)) => msgs.push(tf("steamLibrary.error", &[("message", &e)])),
-                    None => {}
+                if ok && also_steam {
+                    app.prepare_steam_step();
+                    app.wiz.steam_exe.set(exe);
+                    return app.steam_add(false);
                 }
                 app.wiz.shortcut_status = Some((if ok { Tone::Success } else { Tone::Error }, msgs.join("\n")));
                 app.wiz.shortcuts_done = ok;
@@ -212,6 +189,9 @@ impl App {
     }
 
     fn steam_add(&mut self, close_steam: bool) {
+        if self.wiz.step != Step::SteamLibrary || self.wiz.steam_busy || self.wiz.steam_done || (close_steam && !self.wiz.steam_running) {
+            return;
+        }
         let exe = self.wiz.steam_exe.trimmed();
         if exe.is_empty() {
             self.wiz.steam_status = Some((
@@ -250,42 +230,44 @@ impl App {
                 close_steam,
             )
             .await;
-            apply(move |app| {
-                app.wiz.steam_busy = false;
-                match &r {
-                    Ok(added) => app.emit("library_added", Some(serde_json::json!({ "from": "step", "ok": true, "restarted": added.steam_restarted, "grid": !added.grid_files.is_empty() }))),
-                    Err(e) if e == STEAM_RUNNING_ERROR => {}
-                    Err(_) => app.emit("library_added", Some(serde_json::json!({ "from": "step", "ok": false }))),
-                }
-                match r {
-                    Ok(added) => {
-                        let mut msg = format!(
-                            "{}\n{}",
-                            tf(steam_success_key(&added), &[("name", &name)]),
-                            tf(
-                                "steamLibrary.gridArtCount",
-                                &[("count", &added.grid_files.len())]
-                            )
-                        );
-                        if exe.to_lowercase().ends_with(".exe") {
-                            msg.push('\n');
-                            msg.push_str(&t("steamLibrary.protonNote"));
-                        }
-                        app.wiz.steam_status = Some((Tone::Success, msg));
-                        app.wiz.steam_done = true;
-                    }
-                    Err(e) if e == STEAM_RUNNING_ERROR => {
-                        app.wiz.steam_running = true;
-                        app.wiz.steam_status =
-                            Some((Tone::Warning, t("steamLibrary.steamRunning")));
-                    }
-                    Err(e) => {
-                        app.wiz.steam_status =
-                            Some((Tone::Error, tf("steamLibrary.error", &[("message", &e)])))
-                    }
-                }
-            })
+            apply(move |app| app.finish_steam_add(&exe, &name, close_steam, r))
         });
+    }
+
+    fn finish_steam_add(&mut self, exe: &str, name: &str, close_steam: bool, r: Result<smd_core::services::steam_library::ShortcutAdded, String>) {
+        if self.wiz.step != Step::SteamLibrary || !self.wiz.steam_busy {
+            return;
+        }
+        self.wiz.steam_busy = false;
+        self.wiz.steam_running = false;
+        self.emit("library_added", Some(library_event(self.shortcut_supported, close_steam, &r)));
+        match r {
+            Ok(added) => {
+                let mut msg = format!(
+                    "{}\n{}",
+                    tf(steam_success_key(&added), &[("name", &name)]),
+                    tf(
+                        "steamLibrary.gridArtCount",
+                        &[("count", &added.grid_files.len())]
+                    )
+                );
+                if cfg!(target_os = "linux") && exe.to_lowercase().ends_with(".exe") {
+                    msg.push('\n');
+                    msg.push_str(&t("steamLibrary.protonNote"));
+                }
+                self.wiz.steam_status = Some((Tone::Success, msg));
+                self.wiz.steam_done = true;
+            }
+            Err(e) if e == STEAM_RUNNING_ERROR => {
+                self.wiz.steam_running = true;
+                self.wiz.steam_status =
+                    Some((Tone::Warning, t("steamLibrary.steamRunning")));
+            }
+            Err(e) => {
+                self.wiz.steam_status =
+                    Some((Tone::Error, tf("steamLibrary.error", &[("message", &e)])))
+            }
+        }
     }
 
     fn render_exe_list(&self, sv: &mut ScrollView, ctx: &mut Ctx) {
@@ -476,7 +458,7 @@ impl App {
                 Fid::new("shortcut.skip"),
                 Action::ShortcutNext,
                 Btn::Secondary,
-            ),
+            ).enabled(!self.wiz.shortcut_busy),
             ButtonSpec::new(
                 main_label,
                 Fid::new("shortcut.create"),
@@ -602,7 +584,7 @@ impl App {
             Fid::new("steam.skip"),
             Action::SteamNext,
             Btn::Secondary,
-        )];
+        ).enabled(!self.wiz.steam_busy)];
         if self.wiz.steam_running && !self.wiz.steam_done {
             specs.push(
                 ButtonSpec::new(
@@ -619,11 +601,7 @@ impl App {
                 .enabled(can_add),
         );
         widgets::buttons(buf, ctx, footer, &specs, true);
-        ctx.prefer(Fid::new(if self.wiz.steam_running {
-            "steam.closeAndAdd"
-        } else {
-            "steam.add"
-        }));
+        ctx.prefer(Fid::new("steam.add"));
     }
 }
 
@@ -637,7 +615,36 @@ fn steam_success_key(added: &smd_core::services::steam_library::ShortcutAdded) -
 
 #[cfg(test)]
 mod tests {
-    use super::derive_start_dir;
+    use super::*;
+
+    #[tokio::test]
+    async fn steam_confirmation_is_explicit_and_only_success_finishes_the_step() {
+        let dir = std::env::temp_dir().join(format!("smd-library-step-{}", uuid::Uuid::new_v4()));
+        let (mut app, _rx) = App::new(dir.clone()).await;
+        app.telemetry = None;
+        app.shortcut_supported = true;
+        app.wiz.search_app_id = Some("480".into());
+        app.prepare_steam_step();
+        app.wiz.steam_exe.set("example.exe");
+        app.dispatch_post(&Action::SteamCloseAndAdd);
+        assert!(!app.wiz.steam_busy);
+        app.wiz.steam_busy = true;
+        app.finish_steam_add("example.exe", "Test", false, Err(STEAM_RUNNING_ERROR.into()));
+        assert!(app.wiz.steam_running && !app.wiz.steam_done);
+        assert!(matches!(app.wiz.steam_status, Some((Tone::Warning, _))));
+        app.wiz.steam_busy = true;
+        app.finish_steam_add("example.exe", "Test", true, Err("denied".into()));
+        assert!(!app.wiz.steam_running && !app.wiz.steam_done);
+        assert!(matches!(app.wiz.steam_status, Some((Tone::Error, _))));
+        app.wiz.steam_busy = true;
+        app.finish_steam_add("example.exe", "Test", false, Ok(smd_core::services::steam_library::ShortcutAdded {
+            shortcut_appid: 42, steam_dir: String::new(), user_id3: String::new(),
+            grid_files: vec![], steam_restarted: false,
+        }));
+        assert!(app.wiz.steam_done && !app.wiz.steam_busy);
+        assert!(matches!(app.wiz.steam_status, Some((Tone::Success, _))));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn start_dir_keeps_separator_style() {

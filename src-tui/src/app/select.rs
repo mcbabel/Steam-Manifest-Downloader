@@ -220,18 +220,36 @@ impl App {
                     input.masked = !input.masked;
                 }
             }
-            Action::StartDownload => {
-                if self.space_confirmed(Action::StartDownloadAnyway) {
-                    self.start_download();
+            Action::StartDownload | Action::QueueAdd => {
+                self.wiz.auto_start_at = None;
+                let queue = matches!(a, Action::QueueAdd);
+                let missing = self.selected_missing_keys();
+                if missing.is_empty() {
+                    self.check_download_space(queue);
+                } else {
+                    let ids = smd_core::ops::download::depot_list_preview(&missing);
+                    self.queue_modal(Modal::confirm(
+                        tf("select.selectedMissingKeys", &[("missing", &missing.len()), ("selected", &self.wiz.selected.len())]),
+                        tf("select.missingKeyBody", &[("ids", &ids)]),
+                        t("select.continueWithMissingKeys"),
+                        t("advice.actions.review_selection"),
+                        false,
+                        Action::CheckSpace { queue },
+                    ));
                 }
             }
-            Action::StartDownloadAnyway => self.start_download(),
-            Action::QueueAdd => {
-                if self.space_confirmed(Action::QueueAddAnyway) {
-                    self.queue_add();
-                }
+            Action::CheckSpace { queue } => {
+                self.close_modal();
+                self.check_download_space(*queue);
             }
-            Action::QueueAddAnyway => self.queue_add(),
+            Action::StartDownloadAnyway => {
+                self.close_modal();
+                self.start_download();
+            }
+            Action::QueueAddAnyway => {
+                self.close_modal();
+                self.queue_add();
+            }
             Action::BackToSource => {
                 self.wiz.step = Step::Source;
                 self.focus = None;
@@ -459,6 +477,29 @@ impl App {
         });
     }
 
+    fn selected_missing_keys(&self) -> Vec<&str> {
+        if self.acct.uses_account() {
+            return Vec::new();
+        }
+        let Some(parsed) = &self.wiz.parsed else { return Vec::new() };
+        parsed.depots.iter().filter(|d| {
+            self.wiz.selected.contains(&d.depot_id)
+                && !self.has_depot_key(d)
+                && !self.wiz.depot_pics.get(&d.depot_id).is_some_and(|m| m.role == DepotRole::Redistributable)
+        }).map(|d| d.depot_id.as_str()).collect()
+    }
+
+    fn check_download_space(&mut self, queue: bool) {
+        let action = if queue { Action::QueueAddAnyway } else { Action::StartDownloadAnyway };
+        if self.space_confirmed(action) {
+            if queue {
+                self.queue_add();
+            } else {
+                self.start_download();
+            }
+        }
+    }
+
     fn space_confirmed(&mut self, on_yes: Action) -> bool {
         let Some(parsed) = self.wiz.parsed.as_ref() else {
             return true;
@@ -507,6 +548,7 @@ impl App {
         self.emit(
             "download_started",
             Some(serde_json::json!({
+                "keyless": config.keyless_bucket(),
                 "depot_count": config.depots.len(),
                 "engine": if native { "native" } else { "ddm" },
                 "source_count": self.settings.depot_sources.len(),
@@ -757,16 +799,10 @@ impl App {
 
         let footer = take_bottom(&mut rest, 1);
         let warning = take_bottom(&mut rest, 1);
-        if !self.acct.uses_account() {
-            let missing = parsed.depots.iter().filter(|d| {
-                self.wiz.selected.contains(&d.depot_id)
-                    && !self.has_depot_key(d)
-                    && !self.wiz.depot_pics.get(&d.depot_id).is_some_and(|m| m.role == DepotRole::Redistributable)
-            }).count();
-            if missing > 0 {
-                let text = tf("select.selectedMissingKeys", &[("missing", &missing), ("selected", &self.wiz.selected.len())]);
-                widgets::text(buf, warning, &text, theme::warning());
-            }
+        let missing = self.selected_missing_keys().len();
+        if missing > 0 {
+            let text = tf("select.selectedMissingKeys", &[("missing", &missing), ("selected", &self.wiz.selected.len())]);
+            widgets::text(buf, warning, &text, theme::warning());
         }
         let total: u64 = parsed
             .depots
@@ -1442,6 +1478,45 @@ mod tests {
         let (cfg, _, _) = app.build_download().unwrap();
         let ids: Vec<_> = cfg.depots.iter().map(|d| d.custom_manifest_id.as_deref().unwrap()).collect();
         assert_eq!(ids, ["123", "456", "789"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn key_warning_cancels_auto_start_and_keeps_the_space_check() {
+        let dir = std::env::temp_dir().join(format!("smd-key-check-{}", uuid::Uuid::new_v4()));
+        let (mut app, _rx) = App::new(dir.clone()).await;
+        app.telemetry = None;
+        app.modal = None;
+        app.modal_queue.clear();
+        app.wiz.step = Step::Select;
+        app.wiz.parsed = Some(crate::app::state::Parsed {
+            main_app_id: "10".into(),
+            depots: vec![DepotRow::new("11".into(),Some("1".into()),None,Some(u64::MAX))],
+            ..Default::default()
+        });
+        app.wiz.selected.insert("11".into());
+        app.wiz.auto_start_at = Some(Instant::now());
+        app.auto_start_tick();
+        let Some(Modal::Confirm(c)) = &app.modal else { panic!("expected key warning") };
+        assert!(c.body.contains("11"), "{}", c.body);
+        assert!(matches!(c.on_yes, Action::CheckSpace { queue: false }));
+        assert!(app.wiz.auto_start_at.is_none());
+        app.dispatch(Action::CloseModal);
+        assert!(app.wiz.selected.contains("11"));
+        assert!(app.wiz.job_id.is_none());
+        app.dispatch(Action::QueueAdd);
+        let Some(Modal::Confirm(c)) = &app.modal else { panic!("expected queue warning") };
+        assert!(matches!(c.on_yes, Action::CheckSpace { queue: true }));
+        let yes = c.on_yes.clone();
+        app.wiz.download_dir.set(dir.to_string_lossy().to_string());
+        app.dispatch(yes);
+        let Some(Modal::Confirm(c)) = &app.modal else { panic!("expected space warning") };
+        assert!(matches!(c.on_yes, Action::QueueAddAnyway));
+        app.dispatch(Action::CloseModal);
+        assert!(app.modal.is_none());
+        app.wiz.from_search = true;
+        app.wiz.search_key_vdf = Some([("11".into(),"ab".into())].into());
+        assert!(app.selected_missing_keys().is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
