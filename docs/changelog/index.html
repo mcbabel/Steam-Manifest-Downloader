@@ -38,7 +38,7 @@
    "name": "Changelog",
    "url": "https://smd.mcbabel.de/changelog/",
    "inLanguage": "en",
-   "dateModified": "2026-12-19",
+   "dateModified": "2026-12-20",
    "about": {
     "@id": "https://smd.mcbabel.de/#app"
    },
@@ -134,7 +134,7 @@
         <span class="ln ln-3">every change, newest first</span>
       </h1>
 
-      <p class="lead hero__deck">Version 2.0.1 lets you retry a Steam library entry without recreating your Windows shortcuts. It also checks for missing depot keys before a download starts and fixes manifest IDs in Lua imports.</p>
+      <p class="lead hero__deck">Version 2.0.1 fixes file drops from Dolphin on Wayland and gives long labels more room in small windows. You can also retry a Steam library entry without recreating your Windows shortcuts.</p>
 
       <nav class="hero__cta" aria-label="Jump to a version">
         <a class="btn btn--ghost btn--sm" href="#v201">2.0.1</a>
@@ -186,9 +186,13 @@
         <article class="rel frame" id="v201">
           <div class="rel__head">
             <h3 class="rel__ver">v2.0.1</h3>
-            <p class="rel__date">Notes updated <time datetime="2026-12-19">December 19, 2026</time></p>
+            <p class="rel__date">Notes updated <time datetime="2026-12-20">December 20, 2026</time></p>
           </div>
           <ul class="log">
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">In narrow windows, folder naming options and platform controls move below their descriptions. All six settings tabs stay visible when you zoom in.</p>
+            </li>
             <li>
               <span class="tag tag--chg">Changed</span>
               <p class="log__d">Before you start a download or update, or add it to the queue, SMD lists up to five selected depots with missing keys. You can review your selection or continue. The CLI warns without waiting for input.</p>
@@ -212,6 +216,14 @@
             <li>
               <span class="tag tag--chg">Changed</span>
               <p class="log__d">With statistics enabled, SMD distinguishes requests to close Steam from failed library entries. Patch reports also separate command errors from failures on individual files.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">On Linux, SMD accepts local file drops on Wayland, including <code>.lua</code> files dragged from Dolphin on KDE Plasma and Niri. A drop cannot replace your selection while a dialog is open or you are choosing depots.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">Depot filters, download buttons and confirmation actions wrap when space is tight. Text and controls stay aligned at fractional zoom levels.</p>
             </li>
             <li>
               <span class="tag tag--fix">Fixed</span>
