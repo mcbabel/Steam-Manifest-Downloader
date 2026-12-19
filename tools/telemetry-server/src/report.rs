@@ -315,6 +315,12 @@ pub fn group(events: &[Ev], kind: &str, filter: impl Fn(&Ev) -> bool, keys: &[&s
         let key: Vec<String> = keys.iter().map(|k| match *k {
             "$os" => e.os.clone(),
             "$frontend" => e.frontend.clone(),
+            "$library_outcome" => match (e.props["outcome"].as_str(), e.props["ok"].as_bool()) {
+                (Some(value), _) => value.to_string(),
+                (_, Some(true)) => "complete".into(),
+                (_, Some(false)) => "failed".into(),
+                _ => "-".into(),
+            },
             _ => prop(e, k),
         }).collect();
         let entry = map.entry(key).or_default();
@@ -1094,9 +1100,17 @@ pub fn render(events: &[Ev], today: NaiveDate, days: i64) -> String {
     let interrupted = group(events, "download_interrupted", |_| true, &["step", "engine", "mode"]);
     table(&mut out, &["Step", "Engine", "Mode", "Count", "Installs", "Versions"], &group_rows(&interrupted, 20));
 
+    out.push_str("<h2>Steam library</h2><p class=\"muted\">A request to close Steam is a prompt. Only a completed or failed attempt has a final result.</p>");
+    let library = group(events, "library_added", |_| true, &["$os", "$frontend", "from", "$library_outcome", "fail_class", "close_requested"]);
+    table(&mut out, &["OS", "Client", "From", "Outcome", "Failure", "Close requested", "Count", "Installs", "Versions"], &group_rows(&library, 40));
+
+    out.push_str("<h2>Depot keys at download start</h2><p class=\"muted\">Counts refer to the initial selection. Steam or a configured source can still supply a key during the download.</p>");
+    let keys = group(events, "download_completed", |e| e.props["keyless"].is_string(), &["$frontend", "mode", "keyless", "account", "outcome", "fail_stage"]);
+    table(&mut out, &["Client", "Mode", "Missing keys", "Account", "Outcome", "Failure stage", "Count", "Installs", "Versions"], &group_rows(&keys, 40));
+
     out.push_str("<h2>Emulator patching</h2>");
-    let patches = group(events, "patch_applied", |_| true, &["entry", "outcome", "fail_class"]);
-    table(&mut out, &["Entry", "Outcome", "Fail class", "Count", "Installs", "Versions"], &group_rows(&patches, 25));
+    let patches = group(events, "patch_applied", |_| true, &["$os", "$frontend", "entry", "outcome", "fail_stage", "fail_class"]);
+    table(&mut out, &["OS", "Client", "Entry", "Outcome", "Failure stage", "Failure class", "Count", "Installs", "Versions"], &group_rows(&patches, 40));
 
     out.push_str("<h2>How downloads are started</h2>");
     let starts = group(events, "download_started", |_| true, &["mode", "selection", "source", "engine"]);
@@ -1384,6 +1398,24 @@ mod tests {
         assert!(problems.contains(&"needsKey") && problems.contains(&"leaderboardsFailed"));
         let fronts = frontends(&events, day("2026-03-05"));
         assert_eq!(fronts.iter().find(|f| f.name.starts_with("Docker")).unwrap().installs, 1);
+    }
+
+    #[test]
+    fn report_keeps_legacy_results_and_separates_confirmation_requests() {
+        let events = parse_record(&record("2026-03-02", "a", "2.0.1", serde_json::json!([
+            {"kind":"library_added","props":{"ok":false}},
+            {"kind":"library_added","props":{"ok":true}},
+            {"kind":"library_added","props":{"outcome":"needs_confirmation"}},
+            {"kind":"patch_applied","props":{"fail_stage":"command","fail_class":"cache_write_failed"}},
+            {"kind":"download_completed","props":{"outcome":"partial","keyless":"3-4","fail_stage":"depot_key"}}
+        ])), day("2026-01-01"), false);
+        let results = group(&events, "library_added", |_| true, &["$library_outcome"]);
+        assert_eq!(results.len(), 3);
+        assert!(results.iter().all(|row| row.count == 1));
+        let html = render(&events, day("2026-03-10"), 30);
+        for label in ["needs_confirmation", "cache_write_failed", "3-4", "depot_key"] {
+            assert!(html.contains(label), "{label}");
+        }
     }
 
     #[test]

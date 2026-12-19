@@ -8,7 +8,7 @@ use crate::app::state::{Depot, ParsedData};
 use crate::app::App;
 use crate::dom::{el, Dom};
 use crate::platform::FileFilter;
-use crate::i18n::{fixed, localized, I18n};
+use crate::i18n::{fixed, localized, I18n, Text};
 use crate::{t, tr};
 
 pub const MH_APIKEY_STORAGE_KEY: &str = "manifestHubApiKey";
@@ -899,6 +899,43 @@ pub fn remember_download_inputs(app: &mut App) -> String {
     key
 }
 
+pub(super) fn confirm_selection(
+    app: &mut App,
+    selected: Vec<Depot>,
+    needed: u64,
+    updating: bool,
+    then: impl FnOnce(&mut App, Vec<Depot>) + Send + 'static,
+) {
+    cancel_auto_start(app);
+    let serial = app.state.parsed_serial;
+    let missing: Vec<_> = selected.iter()
+        .filter(|d| !is_redist_depot(app, &d.depot_id) && !depot_has_key(app, d))
+        .map(|d| d.depot_id.as_str()).collect();
+    let count = missing.len();
+    let ids = smd_core::ops::download::depot_list_preview(&missing);
+    let total = selected.len();
+    let proceed = move |app: &mut App, ok: bool| {
+        if ok && app.state.parsed_serial == serial {
+            then(app, selected);
+        }
+    };
+    if count == 0 {
+        return download_control::confirm_free_space(app, needed, updating, proceed);
+    }
+    let confirm = download_control::Confirm {
+        title: Text::new(&app.i18n, move |i| tr!(i, "select.selectedMissingKeys", missing = count, selected = total)),
+        body: Text::new(&app.i18n, move |i| tr!(i, "select.missingKeyBody", ids = ids)),
+        confirm: Text::new(&app.i18n, |i| tr!(i, "select.continueWithMissingKeys")),
+        cancel: Some(Text::new(&app.i18n, |i| tr!(i, "advice.actions.review_selection"))),
+        danger: false,
+    };
+    download_control::ask_confirm(app, confirm, move |app, ok| {
+        if ok && app.state.parsed_serial == serial {
+            download_control::confirm_free_space(app, needed, updating, proceed);
+        }
+    });
+}
+
 pub fn start_download(app: &mut App) {
     let Some(data) = app.state.parsed_data.clone() else { return };
     let selected: Vec<Depot> = data.depots.iter().filter(|d| app.state.selected_depots.contains(&d.depot_id)).cloned().collect();
@@ -911,10 +948,7 @@ pub fn start_download(app: &mut App) {
     }
     let update_dir = progress::active_update_dir(app, &data.main_app_id);
     let needed: u64 = selected.iter().filter_map(|d| d.size_bytes).sum();
-    download_control::confirm_free_space(app, needed, update_dir.is_some(), move |app, ok| {
-        if !ok {
-            return;
-        }
+    confirm_selection(app, selected, needed, update_dir.is_some(), move |app, selected| {
         let repair = progress::active_repair(app, &data.main_app_id);
         let Some(depots) = collect_depot_configs(app, &selected, repair.as_ref()) else { return };
         app.state.repair_running = repair.is_some();
@@ -935,14 +969,17 @@ fn download_context(app: &App, config: &Value, depots: &[Value], from_queue: boo
     } else {
         "default"
     };
-    let keyless = depots.iter().filter(|d| d["depotKey"].is_null() && keys[d["depotId"].as_str().unwrap_or("")].is_null()).count();
+    let keyless = depots.iter().filter(|d| {
+        let id = d["depotId"].as_str().unwrap_or("");
+        [&d["depotKey"], &keys[id]].iter().all(|v| v.as_str().is_none_or(|k| k.trim().is_empty()))
+    }).count();
     json!({
         "mode": if config["repair"].as_bool().unwrap_or(false) { "repair" } else if !config["updateDir"].is_null() { "update" } else { "new" },
         "selection": selection,
         "source": config["sourceType"].as_str().unwrap_or(if app.state.mode == "search" { "search" } else { "upload" }),
         "queue": from_queue,
         "dlc": config["includeDlc"].as_bool(),
-        "keyless": telemetry::count_bucket(keyless),
+        "keyless": smd_core::services::diag::count_bucket(keyless),
         "custom_manifest": depots.iter().any(|d| !d["customManifestId"].is_null()),
         "account": config["useAccount"].as_bool().unwrap_or(false),
         "branch": if config["branch"].is_null() || config["branch"] == "" { "public" } else if !config["branchPassword"].is_null() && config["branchPassword"] != "" { "password" } else { "other" },

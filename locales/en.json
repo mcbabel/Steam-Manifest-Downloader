@@ -135,6 +135,8 @@
     "manifestHubAfterFailure": "The selected manifest was unavailable. Check the manifest ID first. A ManifestHub key is optional.",
     "updateNotice": "Update mode: the download goes into <strong>{path}</strong>. Only changed files are downloaded, files removed from the game are deleted and depots that are already up to date are skipped.",
     "downloadSelected": "Download Selected",
+    "missingKeyBody": "No key is available yet for these depots: {ids}. If the source cannot supply the keys, the download may be incomplete. Review your selection or continue anyway.",
+    "continueWithMissingKeys": "Continue anyway",
     "selectedMissingKeys": "Missing keys for {missing} of {selected} selected depots",
     "depotsFound": "{count} depot(s) found",
     "customManifestPlaceholder": "Custom manifest ID (optional)",

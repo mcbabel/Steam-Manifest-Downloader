@@ -122,6 +122,13 @@ pub struct DepotConfig {
     pub display_name: Option<String>,
 }
 
+impl DepotConfig {
+    fn input_key<'a>(&'a self, keys: Option<&'a HashMap<String, String>>) -> Option<&'a str> {
+        self.depot_key.as_deref().filter(|k| !k.trim().is_empty())
+            .or_else(|| keys?.get(&self.depot_id).map(String::as_str).filter(|k| !k.trim().is_empty()))
+    }
+}
+
 pub fn validate_manifest_id(depot: &str, base: &str, custom: Option<&str>, resolve_from_account: bool) -> Result<(), String> {
     if resolve_from_account && custom.is_none() {
         return Ok(());
@@ -136,7 +143,19 @@ pub fn validate_manifest_id(depot: &str, base: &str, custom: Option<&str>, resol
     Ok(())
 }
 
+pub fn depot_list_preview(ids: &[&str]) -> String {
+    let mut list = ids[..ids.len().min(5)].join(", ");
+    if ids.len() > 5 {
+        list.push_str(", …");
+    }
+    list
+}
+
 impl DownloadConfig {
+    pub fn keyless_bucket(&self) -> &'static str {
+        diag::count_bucket(self.depots.iter().filter(|d| d.input_key(self.key_vdf_keys.as_ref()).is_none()).count())
+    }
+
     pub fn validate_manifests(&self, resolve_from_account: bool) -> Result<(), String> {
         for d in &self.depots {
             validate_manifest_id(&d.depot_id, &d.manifest_id, d.custom_manifest_id.as_deref(),
@@ -518,12 +537,7 @@ async fn prepare_account_download(
     config.validate_manifests(false)?;
 
     for depot in config.depots.iter_mut() {
-        let known = depot.depot_key.is_some()
-            || config
-                .key_vdf_keys
-                .as_ref()
-                .is_some_and(|k| k.contains_key(&depot.depot_id));
-        if known {
+        if depot.input_key(config.key_vdf_keys.as_ref()).is_some() {
             continue;
         }
         let Ok(depot_id) = depot.depot_id.parse::<u32>() else {
@@ -1061,14 +1075,7 @@ async fn run_download_pipeline_inner(
         .depots
         .iter()
         .map(|d| {
-            let mut key = d.depot_key.clone();
-
-            if key.is_none() {
-                if let Some(ref kvk) = config.key_vdf_keys {
-                    key = kvk.get(&d.depot_id).cloned();
-                }
-            }
-
+            let key = d.input_key(config.key_vdf_keys.as_ref()).map(str::to_owned);
             DepotInfo {
                 depot_id: d
                     .depot_id
@@ -2535,6 +2542,22 @@ mod native_depot_prepare_tests {
             assert!(!manifest_can_help(error), "{error}");
         }
         assert!(manifest_can_help("Manifest not found: 481_77.manifest (HTTP 404 Not Found)"));
+    }
+
+    #[test]
+    fn only_count_depots_without_a_supplied_key() {
+        let cfg: DownloadConfig = serde_json::from_value(serde_json::json!({
+            "mainAppId":"10","selectedDepots":[
+                {"depotId":"11","manifestId":"1","depotKey":"a"},
+                {"depotId":"12","manifestId":"2","depotKey":"  "},
+                {"depotId":"13","manifestId":"3"},
+                {"depotId":"14","manifestId":"4"}
+            ],
+            "keyVdfKeys":{"12":"b","13":" "}
+        })).unwrap();
+        assert_eq!(cfg.keyless_bucket(), "2");
+        assert_eq!(cfg.depots[1].input_key(cfg.key_vdf_keys.as_ref()), Some("b"));
+        assert_eq!(depot_list_preview(&["1","2","3","4","5","6"]), "1, 2, 3, 4, 5, …");
     }
 
     #[test]

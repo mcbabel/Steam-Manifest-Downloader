@@ -149,6 +149,7 @@ pub enum Action {
     ClearDepotManifest(usize),
     ToggleMask(InputId),
     StartDownload,
+    CheckSpace { queue: bool },
     StartDownloadAnyway,
     QueueAdd,
     QueueAddAnyway,

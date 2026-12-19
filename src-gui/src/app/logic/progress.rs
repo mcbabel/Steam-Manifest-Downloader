@@ -959,6 +959,8 @@ mod tests {
         for lang in ["en", "de"] {
             let i18n = I18n::new(lang);
             assert!(i18n.has("select.selectedMissingKeys"));
+            assert!(i18n.has("select.missingKeyBody"));
+            assert!(i18n.has("select.continueWithMissingKeys"));
             for id in ADVICE_IDS {
                 assert!(i18n.has(&format!("advice.{id}.title")));
                 assert!(i18n.has(&format!("advice.{id}.text")));

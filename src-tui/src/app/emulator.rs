@@ -1226,6 +1226,7 @@ impl App {
                         "entry": entry, "outcome": outcome(success, total), "variant": variant,
                         "platforms": platform_mix(&targets), "targets": count_bucket(total),
                         "failures": count_bucket(failed), "fail_class": fail_class,
+                        "fail_stage": if failed > 0 { Some("target") } else { None },
                     })),
                 );
                 if failed == 0 {
@@ -1373,7 +1374,7 @@ impl App {
                     Some(serde_json::json!({
                         "entry": entry, "outcome": "failed", "variant": variant,
                         "platforms": platform_mix(&targets), "targets": count_bucket(targets.len()),
-                        "failures": count_bucket(targets.len()), "fail_class": class,
+                        "failures": count_bucket(targets.len()), "fail_class": class, "fail_stage": "command",
                     })),
                 );
                 if let Some(e) = self.emu.as_mut() {

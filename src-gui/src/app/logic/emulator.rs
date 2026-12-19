@@ -1152,6 +1152,7 @@ fn patch_event(app: &App, outcome: &str, variant: &str, targets: &[Value], failu
         "platforms": telemetry::emu_platform_mix(targets),
         "targets": telemetry::count_bucket(targets.len()),
         "failures": telemetry::count_bucket(failures),
+        "fail_stage": if failures > 0 { Some("target") } else { None },
         "fail_class": fail_class,
     })
 }
@@ -1288,7 +1289,8 @@ pub fn apply_emu_replacement(app: &mut App) {
                         }
                         app.state.emu.allow_download = false;
                         let class = telemetry::classify_emu_command_error(&error);
-                        let event = patch_event(app, "failed", selected_emu_variant(app), &selected, selected.len(), json!(class));
+                        let mut event = patch_event(app, "failed", selected_emu_variant(app), &selected, selected.len(), json!(class));
+                        event["fail_stage"] = json!("command");
                         app.emit_event("patch_applied", event);
                         if class == "av_blocked" {
                             set_emu_apply_antivirus_blocked(app);

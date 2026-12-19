@@ -52,10 +52,7 @@ pub fn add_to_queue(app: &mut App) {
     }
     let size: u64 = selected.iter().filter_map(|d| d.size_bytes).sum();
     let updating = progress::active_update_dir(app, &data.main_app_id).is_some();
-    download_control::confirm_free_space(app, size, updating, move |app, ok| {
-        if !ok {
-            return;
-        }
+    select::confirm_selection(app, selected, size, updating, move |app, selected| {
         let repair = progress::active_repair(app, &data.main_app_id);
         let Some(depots) = select::collect_depot_configs(app, &selected, repair.as_ref()) else { return };
         let key = select::remember_download_inputs(app);

@@ -340,6 +340,7 @@ impl App {
         self.emit(
             "download_started",
             Some(serde_json::json!({
+                "keyless": config.keyless_bucket(),
                 "depot_count": ids.len(),
                 "engine": "native",
                 "source_count": self.settings.depot_sources.len(),

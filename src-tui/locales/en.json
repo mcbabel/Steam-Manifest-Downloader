@@ -315,7 +315,7 @@
       "argKeys": "Depot key file (.json, .csv, .vdf, .txt) for depots without a key. Repeatable",
       "argApp": "With a key file that contains several games: the App ID to download",
       "keyFileUsed": "Key file: keys for {found} depot(s)",
-      "steamKeysHint": "Some depots have no key. If your Steam downloaded this game before, --steam-keys takes the keys from it.",
+      "missingKeys": "No key yet for depot IDs {ids}. The download may be incomplete. Use --list to check the selection.",
       "accountNeeded": "Not signed in. Run smd login first.",
       "accountNeedsAppId": "With --account or --branch, give an App ID.",
       "cmdBranches": "List the branches of an app (with your account: the ones it can access)",

@@ -443,3 +443,117 @@ async fn manifest_refresh_preserves_manual_choices_and_ignores_stale_replies() {
         Some(app.t("select.latestNoMatch"))
     );
 }
+
+#[tokio::test]
+async fn shortcut_flow_waits_for_steam_and_retries_only_the_library_entry() {
+    use std::sync::Mutex;
+    #[derive(Default)]
+    struct Steam(Mutex<Vec<(String, Value)>>);
+    impl Backend for Steam {
+        fn invoke(&self, name: &str, args: Value) -> BoxFuture<Reply> {
+            let mut calls = self.0.lock().unwrap();
+            match name {
+                "create_shortcuts" => {
+                    calls.push((name.into(), args));
+                    Box::pin(async { Ok(json!({"desktop":true,"startMenu":false,"errors":[]})) })
+                }
+                "steam_library_add" => {
+                    calls.push((name.into(), args));
+                    let attempt = calls.len();
+                    Box::pin(async move {
+                        match attempt {
+                            2 => Err("STEAM_RUNNING".into()),
+                            3 => Err("write shortcuts.vdf: denied".into()),
+                            _ => Ok(json!({
+                                "shortcut_appid":1, "steam_dir":"test", "user_id3":"1",
+                                "grid_files":[], "steam_restarted":false
+                            })),
+                        }
+                    })
+                }
+                _ => Box::pin(std::future::pending()),
+            }
+        }
+    }
+    let ctx = Context::default();
+    let steam = Arc::new(Steam::default());
+    let mut app = app_with_backend(&ctx, steam.clone());
+    app.record_layout = true;
+    app.state.shortcut_supported = true;
+    app.state.steam_library_supported = true;
+    app.state.search_app_id = Some(480);
+    app.state.steam_library_user = Some(json!({"persona_name":"test"}));
+    logic::steps::go_to_step(&mut app, 4);
+    app.ui.set_checked("shortcut-desktop", true);
+    app.ui.set_checked("shortcut-startmenu", false);
+    app.ui.set_checked("shortcut-steam-library", true);
+    app.ui.set_value("shortcut-exe-path", "C:\\Games\\Test App\\chosen.exe");
+    for (button, expected) in [
+        ("btn-create-shortcuts", "prompt"),
+        ("steam-close-and-add", "error"),
+        ("btn-steam-add", "success"),
+    ] {
+        logic::shortcuts::click(&mut app, button);
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+            frame_at(&ctx, &mut app, 1000.0, 900.0);
+        }
+        assert_eq!(app.state.current_step, 6);
+        assert_eq!(app.state.steam_running_prompt, expected == "prompt");
+        if expected == "prompt" {
+            assert!(app.layout.iter().any(|r| r.text.as_deref() == Some(app.t("steamLibrary.closeAndAdd"))));
+        }
+        assert_eq!(app.ui.attr("btn-steam-add","data-mode")==Some("next"), expected == "success");
+        assert_eq!(app.ui.has_class("steam-library-result","completion-message--success"), expected == "success");
+        assert_eq!(app.ui.hidden("btn-steam-skip"), expected == "success");
+        assert!(!app.state.shortcuts_created);
+    }
+    let calls = steam.0.lock().unwrap();
+    assert_eq!(calls.len(),4);
+    for ((name,args),close) in calls[1..].iter().zip([false,true,false]) {
+        assert_eq!(name,"steam_library_add");
+        assert_eq!(args["closeSteam"],close);
+        assert_eq!(args["exePath"],"C:\\Games\\Test App\\chosen.exe");
+    }
+}
+
+#[tokio::test]
+async fn missing_keys_pause_updates_and_queue_without_changing_the_selection() {
+    use smd_gui::app::state::{Depot, ParsedData};
+    let ctx = Context::default();
+    let mut app = app(&ctx);
+    let data = ParsedData {
+        main_app_id: "480".into(),
+        depots: ["481","482","483"].map(|id| Depot {
+            depot_id: id.into(), manifest_id:"123".into(), ..Default::default()
+        }).to_vec(),
+        ..Default::default()
+    };
+    app.state.set_parsed(Some(data.clone()));
+    app.state.selected_depots = ["481","482","483"].map(str::to_string).into();
+    app.state.depot_pics_info.insert("482".into(),json!({"role":"redistributable"}));
+    app.state.mode = "search".into();
+    app.state.search_key_vdf_keys = Some(json!({"483":"ab"}));
+    app.state.update_dir = Some("/test".into());
+    app.state.update_app_id = Some("480".into());
+    logic::steps::go_to_step(&mut app, 2);
+    for lang in ["de","en"] {
+        app.set_language(lang);
+        app.state.auto_start_timer = Some(1);
+        logic::select::start_download(&mut app);
+        assert!(app.state.auto_start_timer.is_none());
+        assert!(!app.ui.hidden("confirm-modal"));
+        let body = app.ui.text("confirm-modal-body").unwrap();
+        assert!(body.contains("481") && !body.contains("482") && !body.contains("483"),"{body}");
+        assert_eq!(app.ui.text("btn-confirm-no"),Some(app.t("advice.actions.review_selection")));
+        logic::ui::answer(&mut app,"confirm-modal",false);
+        assert_eq!(app.state.selected_depots.len(),3);
+        assert!(app.state.job_id.is_none());
+    }
+    logic::queue::add_to_queue(&mut app);
+    assert!(!app.ui.hidden("confirm-modal"));
+    app.state.set_parsed(Some(data));
+    logic::ui::answer(&mut app,"confirm-modal",true);
+    assert!(app.state.queue.is_empty());
+    assert!(app.state.job_id.is_none());
+}
