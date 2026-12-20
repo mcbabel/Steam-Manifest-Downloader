@@ -1,3 +1,7 @@
+mod render;
+
+pub use render::render;
+
 use anyhow::{Context, Result};
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use serde_json::Value;
@@ -239,6 +243,7 @@ pub struct VersionStats {
     pub failed: usize,
     pub cancelled: usize,
     pub lost: usize,
+    pub missing_start: usize,
     pub interrupted: usize,
     pub crashes: usize,
 }
@@ -253,17 +258,25 @@ impl VersionStats {
 pub fn versions(events: &[Ev]) -> Vec<(String, VersionStats)> {
     let mut map: HashMap<String, VersionStats> = HashMap::new();
     let mut installs: HashMap<String, HashSet<&str>> = HashMap::new();
-    let mut started_jobs: HashMap<(String, String), String> = HashMap::new();
-    let mut ended_jobs: HashSet<(String, String)> = HashSet::new();
+    let mut started_jobs: HashMap<(&str, &str), &str> = HashMap::new();
+    let mut ended_jobs: HashMap<(&str, &str), &str> = HashMap::new();
+    let mut counted = HashSet::new();
     for e in events {
         installs.entry(e.version.clone()).or_default().insert(&e.install);
         let stats = map.entry(e.version.clone()).or_default();
-        let job = e.props.get("job").and_then(|j| j.as_str()).map(String::from);
+        let job = e.props.get("job").and_then(|j| j.as_str()).filter(|id| !id.is_empty());
+        if matches!(e.kind.as_str(), "download_started" | "download_completed" | "download_interrupted" | "download_abandoned") {
+            if let Some(id) = job {
+                if !counted.insert((&e.install, id, &e.kind)) {
+                    continue;
+                }
+            }
+        }
         match e.kind.as_str() {
             "download_started" => {
                 stats.started += 1;
                 if let Some(job) = job {
-                    started_jobs.insert((e.install.clone(), job), e.version.clone());
+                    started_jobs.insert((&e.install, job), &e.version);
                 }
             }
             "download_completed" => {
@@ -274,7 +287,7 @@ pub fn versions(events: &[Ev]) -> Vec<(String, VersionStats)> {
                     _ => stats.failed += 1,
                 }
                 if let Some(job) = job {
-                    ended_jobs.insert((e.install.clone(), job));
+                    ended_jobs.entry((&e.install, job)).or_insert(&e.version);
                 }
             }
             "download_abandoned" | "download_interrupted" => {
@@ -282,7 +295,7 @@ pub fn versions(events: &[Ev]) -> Vec<(String, VersionStats)> {
                     stats.interrupted += 1;
                 }
                 if let Some(job) = job {
-                    ended_jobs.insert((e.install.clone(), job));
+                    ended_jobs.entry((&e.install, job)).or_insert(&e.version);
                 }
             }
             "crash" => stats.crashes += 1,
@@ -290,8 +303,13 @@ pub fn versions(events: &[Ev]) -> Vec<(String, VersionStats)> {
         }
     }
     for (key, version) in &started_jobs {
-        if !ended_jobs.contains(key) {
-            map.entry(version.clone()).or_default().lost += 1;
+        if !ended_jobs.contains_key(key) {
+            map.entry((*version).to_string()).or_default().lost += 1;
+        }
+    }
+    for (key, version) in ended_jobs {
+        if !started_jobs.contains_key(&key) {
+            map.entry(version.to_string()).or_default().missing_start += 1;
         }
     }
     for (version, set) in installs {
@@ -895,543 +913,5 @@ fn counted_rows(list: &[Counted]) -> Vec<Vec<String>> {
         .collect()
 }
 
-fn render_behaviour(out: &mut String, events: &[Ev]) {
-    let b = behaviour(events);
-    out.push_str("<h2>Usage behaviour</h2><p class=\"muted\">From installs that allowed usage behaviour. One record per visited screen: time spent, time to the first action, the longest pause, and what was clicked there. Controls appear by their internal id or class.</p>");
-    if b.screens.is_empty() {
-        out.push_str("<p class=\"muted\">No usage behaviour in this period.</p>");
-        return;
-    }
-    out.push_str("<h3>Funnel per session</h3>");
-    let top = b.funnel.first().map_or(0, |f| f.1);
-    let rows: Vec<Vec<String>> = b
-        .funnel
-        .iter()
-        .map(|(label, n)| vec![esc(label), format!("{} {}", n, bar(*n, top)), pct(*n, top)])
-        .collect();
-    table(out, &["Stage", "Sessions", "Of first stage"], &rows);
-
-    out.push_str("<h3>Screens</h3><p class=\"muted\">Left without acting: visits with no click or key at all. Long pause: at least 30 seconds without input, a hint that something is unclear. Back: the next screen was an earlier step.</p>");
-    let rows: Vec<Vec<String>> = b
-        .screens
-        .iter()
-        .map(|r| {
-            vec![
-                format!("<code>{}</code>", esc(&r.screen)),
-                esc(&r.frontend),
-                r.visits.to_string(),
-                r.installs.to_string(),
-                format!("{} s", r.median_dwell),
-                r.median_first_action.map_or("-".into(), |f| format!("{} s", f)),
-                format!("{} ({})", r.no_action, pct(r.no_action, r.visits)),
-                format!("{} ({})", r.long_pause, pct(r.long_pause, r.visits)),
-                format!("{} ({})", r.back, pct(r.back, r.visits)),
-            ]
-        })
-        .collect();
-    table(out, &["Screen", "Frontend", "Visits", "Installs", "Median time", "First action", "Left without acting", "Long pause", "Back"], &rows);
-
-    for (title, hint, head, list) in [
-        ("Clicks on things that are not clickable", "Often a sign that something looks clickable or that people look for help there.", "Area", &b.dead),
-        ("Rapid repeated clicks", "Three or more clicks on the same thing within a moment, usually because nothing seemed to happen.", "Target", &b.rage),
-        ("Keys without a function", "Terminal interface: keys pressed on a screen where they do nothing.", "Key", &b.keys),
-        ("Hovered hints", "Tooltips people stopped on for a moment.", "Element", &b.hovers),
-        ("Paths", "Which screen people went to next.", "Next", &b.paths),
-        ("Most used controls", "Clicked controls and terminal actions per screen.", "Control", &b.clicks),
-    ] {
-        let _ = write!(out, "<h3>{}</h3><p class=\"muted\">{}</p>", esc(title), esc(hint));
-        table(out, &["Screen", head, "Count", "Installs"], &counted_rows(list));
-    }
-}
-
-pub fn render(events: &[Ev], today: NaiveDate, days: i64) -> String {
-    let act = activity(events, today);
-    let vers = versions(events);
-    let mut out = String::new();
-    let _ = write!(
-        out,
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>SMD telemetry report</title><style>{}</style></head><body><main>",
-        CSS
-    );
-    let _ = write!(
-        out,
-        "<h1>SMD telemetry report</h1><p class=\"muted\">Last {} days up to {} · {} events · {} installs · {} sessions</p>",
-        days,
-        today,
-        events.len(),
-        act.installs,
-        act.sessions
-    );
-
-    out.push_str("<section class=\"cards\">");
-    for (label, value) in [
-        ("Daily active (30 day avg)", format!("{:.1}", act.dau)),
-        ("Weekly active (30 day avg)", format!("{:.1}", act.wau)),
-        (
-            "Monthly active (latest)",
-            act.months.last().map_or("-".into(), |m| m.1.to_string()),
-        ),
-    ] {
-        let _ = write!(out, "<div class=\"card\"><b>{}</b><span>{}</span></div>", esc(&value), esc(label));
-    }
-    out.push_str("</section>");
-
-    out.push_str("<h2>Monthly active installs</h2>");
-    let max = act.months.iter().map(|m| m.1).max().unwrap_or(0);
-    let rows: Vec<Vec<String>> = act
-        .months
-        .iter()
-        .map(|(m, n)| vec![esc(m), format!("{} {}", n, bar(*n, max))])
-        .collect();
-    table(&mut out, &["Month", "Installs"], &rows);
-
-    out.push_str("<h2>Frontends</h2><p class=\"muted\">Installs per frontend in the period, and how many were active in the last 7 and 30 days. The CLI only reports when statistics were switched on with <code>smd telemetry on</code> or <code>SMD_TELEMETRY=on</code>.</p>");
-    let rows: Vec<Vec<String>> = frontends(events, today)
-        .into_iter()
-        .map(|f| vec![esc(&f.name), f.installs.to_string(), f.active_7d.to_string(), f.active_30d.to_string(), f.sessions.to_string(), f.downloads.to_string()])
-        .collect();
-    table(&mut out, &["Frontend", "Installs", "Active 7d", "Active 30d", "Sessions", "Downloads"], &rows);
-
-    out.push_str("<h2>Time in the app</h2><p class=\"muted\">Session length comes from heartbeats and session ends where the app sends them, otherwise from the first and last event of the session, which undercounts. Background is the share of open time while the window was not in front. Sessions with a download count a download that ran during the session.</p>");
-    let stats = sessions(events);
-    let rows: Vec<Vec<String>> = stats
-        .iter()
-        .map(|s| {
-            vec![
-                esc(&s.frontend),
-                s.sessions.to_string(),
-                format!("{} ({})", s.measured, pct(s.measured, s.sessions)),
-                minutes(s.avg_min),
-                minutes(s.median_min),
-                minutes(s.p90_min),
-                s.avg_active_min.map_or("-".into(), minutes),
-                s.background_share.map_or("-".into(), |b| format!("{:.0}%", b * 100.0)),
-                format!("{:.0}%", s.downloading_share * 100.0),
-            ]
-        })
-        .collect();
-    table(&mut out, &["Frontend", "Sessions", "Measured", "Average", "Median", "90th pct", "Avg in front", "Background", "With download"], &rows);
-    if let Some(all) = stats.iter().find(|s| s.frontend == "All") {
-        let max = all.buckets.iter().map(|b| b.1).max().unwrap_or(0);
-        let rows: Vec<Vec<String>> = all
-            .buckets
-            .iter()
-            .map(|(label, n)| vec![esc(label), format!("{} {}", n, bar(*n, max)), pct(*n, all.sessions)])
-            .collect();
-        out.push_str("<h3>Session length, all frontends</h3>");
-        table(&mut out, &["Length", "Sessions", "Share"], &rows);
-    }
-
-    out.push_str("<h2>Versions</h2><p class=\"muted\">Success counts complete downloads against complete, partial and failed ones. Lost counts starts without a matching result, abandonment or interruption. Interrupted counts unfinished downloads detected at a later launch. Older markers lack a job reference and may overlap with lost starts.</p>");
-    let rows: Vec<Vec<String>> = vers
-        .iter()
-        .map(|(v, s)| {
-            vec![
-                esc(v),
-                s.installs.to_string(),
-                s.started.to_string(),
-                s.complete.to_string(),
-                s.partial.to_string(),
-                s.failed.to_string(),
-                s.cancelled.to_string(),
-                s.success_rate().map_or("-".into(), |r| format!("{:.0}%", r * 100.0)),
-                s.lost.to_string(),
-                s.interrupted.to_string(),
-                s.crashes.to_string(),
-            ]
-        })
-        .collect();
-    table(
-        &mut out,
-        &["Version", "Installs", "Started", "Complete", "Partial", "Failed", "Cancelled", "Success", "Lost", "Interrupted", "Crashes"],
-        &rows,
-    );
-
-    out.push_str("<h2>Native download throughput</h2>");
-    out.push_str("<p class=\"muted\">Newly downloaded, uncompressed MiB per second over the entire pipeline, including verification and pauses. Only successful jobs of at least 16 MiB and two seconds with no speed limit at start or finish qualify. Cached bytes are excluded.</p>");
-    let rates = group(events, "download_completed", |e| e.props["write_mib_s"].is_string(),
-        &["$os", "$frontend", "mode", "write_mib_s"]);
-    table(&mut out, &["OS", "Client", "Mode", "MiB/s", "Count", "Installs", "Versions"], &group_rows(&rates, 50));
-
-    out.push_str("<h2>Download failures</h2>");
-    let failures = group(
-        events,
-        "download_completed",
-        |e| matches!(outcome(e).as_str(), "failed" | "partial"),
-        &["fail_stage", "fail_class"],
-    );
-    table(&mut out, &["Stage", "Class", "Count", "Installs", "Versions"], &group_rows(&failures, 25));
-
-    out.push_str("<h3>Failure context</h3>");
-    let context = group(
-        events,
-        "download_completed",
-        |e| matches!(outcome(e).as_str(), "failed" | "partial"),
-        &["$os", "$frontend", "engine", "source", "duration_bucket", "fail_stage", "fail_class"],
-    );
-    table(&mut out, &["OS", "Client", "Engine", "Source", "Duration", "Stage", "Class", "Count", "Installs", "Versions"], &group_rows(&context, 40));
-
-    out.push_str("<h3>Source checks for searches without results</h3>");
-    let empty = group(
-        events, "search_performed",
-        |e| e.props["found"] == false && e.props["by"] != "name",
-        &["source_probe", "probe_class"],
-    );
-    table(&mut out, &["Source check", "Reason", "Count", "Installs", "Versions"], &group_rows(&empty, 25));
-
-    out.push_str("<h3>Error keys of failed downloads</h3>");
-    let keys = group(
-        events,
-        "download_completed",
-        |e| e.props.get("err_key").is_some(),
-        &["err_key", "fail_stage"],
-    );
-    table(&mut out, &["Error key", "Stage", "Count", "Installs", "Versions"], &group_rows(&keys, 25));
-
-    out.push_str("<h2>Crashes</h2>");
-    let crashes = group(events, "crash", |_| true, &["source", "location", "message"]);
-    table(&mut out, &["Source", "Location", "Message", "Count", "Installs", "Versions"], &group_rows(&crashes, 40));
-
-    out.push_str("<h2>Errors shown</h2>");
-    let shown = group(events, "error_shown", |_| true, &["area", "key"]);
-    table(&mut out, &["Area", "Key", "Count", "Installs", "Versions"], &group_rows(&shown, 40));
-
-    out.push_str("<h2>Interrupted downloads</h2>");
-    let interrupted = group(events, "download_interrupted", |_| true, &["step", "engine", "mode"]);
-    table(&mut out, &["Step", "Engine", "Mode", "Count", "Installs", "Versions"], &group_rows(&interrupted, 20));
-
-    out.push_str("<h2>Steam library</h2><p class=\"muted\">A request to close Steam is a prompt. Only a completed or failed attempt has a final result.</p>");
-    let library = group(events, "library_added", |_| true, &["$os", "$frontend", "from", "$library_outcome", "fail_class", "close_requested"]);
-    table(&mut out, &["OS", "Client", "From", "Outcome", "Failure", "Close requested", "Count", "Installs", "Versions"], &group_rows(&library, 40));
-
-    out.push_str("<h2>Depot keys at download start</h2><p class=\"muted\">Counts refer to the initial selection. Steam or a configured source can still supply a key during the download.</p>");
-    let keys = group(events, "download_completed", |e| e.props["keyless"].is_string(), &["$frontend", "mode", "keyless", "account", "outcome", "fail_stage"]);
-    table(&mut out, &["Client", "Mode", "Missing keys", "Account", "Outcome", "Failure stage", "Count", "Installs", "Versions"], &group_rows(&keys, 40));
-
-    out.push_str("<h2>Emulator patching</h2>");
-    let patches = group(events, "patch_applied", |_| true, &["$os", "$frontend", "entry", "outcome", "fail_stage", "fail_class"]);
-    table(&mut out, &["OS", "Client", "Entry", "Outcome", "Failure stage", "Failure class", "Count", "Installs", "Versions"], &group_rows(&patches, 40));
-
-    out.push_str("<h2>How downloads are started</h2>");
-    let starts = group(events, "download_started", |_| true, &["mode", "selection", "source", "engine"]);
-    table(&mut out, &["Mode", "Selection", "Source", "Engine", "Count", "Installs", "Versions"], &group_rows(&starts, 25));
-
-    out.push_str("<h2>Feature usage</h2><p class=\"muted\">Every feature that reports an event, with the installs that used it, split by frontend. A count of 0 means nobody used it in the period, or the feature is newer than the installs.</p>");
-    let usage = feature_usage(events);
-    let max = usage.iter().map(|r| r.installs).max().unwrap_or(0);
-    let rows: Vec<Vec<String>> = usage
-        .iter()
-        .map(|r| {
-            vec![
-                esc(r.feature),
-                format!("<code>{}</code>", esc(&r.detail)),
-                r.count.to_string(),
-                format!("{} {}", r.installs, bar(r.installs, max)),
-                pct(r.installs, act.installs),
-                r.by_frontend[0].to_string(),
-                r.by_frontend[1].to_string(),
-                r.by_frontend[2].to_string(),
-            ]
-        })
-        .collect();
-    table(&mut out, &["Feature", "Detail", "Uses", "Installs", "Share", "GUI", "TUI", "CLI"], &rows);
-
-    render_behaviour(&mut out, events);
-
-    out.push_str("<h2>Settings in use</h2><p class=\"muted\">From the newest app_start of each install that sends schema 3.</p>");
-    let rows: Vec<Vec<String>> = settings_share(events)
-        .into_iter()
-        .map(|(k, n, total)| vec![format!("<code>{}</code>", esc(&k)), n.to_string(), pct(n, total)])
-        .collect();
-    table(&mut out, &["Setting", "Installs", "Share"], &rows);
-
-    out.push_str("<h2>Languages</h2><p class=\"muted\">The language the app is shown in, from installs that send schema 3, and the game language picked for Like Steam downloads.</p><div class=\"grid\">");
-    let with_locale: Vec<Ev> = events.iter().filter(|e| e.locale != "unknown").cloned().collect();
-    let starts: Vec<Ev> = events
-        .iter()
-        .filter(|e| e.kind == "app_start" && e.props["settings"]["game_language"].is_string())
-        .cloned()
-        .collect();
-    for (title, list) in [
-        ("App language", share(&with_locale, |e| e.locale.clone())),
-        ("Game language", share(&starts, |e| e.props["settings"]["game_language"].as_str().unwrap_or("-").to_string())),
-    ] {
-        render_share(&mut out, title, &list);
-    }
-    out.push_str("</div>");
-
-    out.push_str("<h2>Platforms</h2><div class=\"grid\">");
-    for (title, list) in [
-        ("Version", share(events, |e| e.version.clone())),
-        ("OS", share(events, |e| e.os.clone())),
-        ("Frontend", share(events, |e| e.frontend.clone())),
-        ("Desktop interface", share(&desktop_starts(events), |e| e.props["ui"].as_str().unwrap_or("web view").to_string())),
-        ("Package", share(events, |e| e.package.clone())),
-    ] {
-        render_share(&mut out, title, &list);
-    }
-    out.push_str("</div></main></body></html>");
-    out
-}
-
-fn render_share(out: &mut String, title: &str, list: &[(String, usize)]) {
-    let total: usize = list.iter().map(|x| x.1).sum();
-    let max = list.first().map_or(0, |x| x.1);
-    let rows: Vec<Vec<String>> = list
-        .iter()
-        .take(12)
-        .map(|(k, n)| vec![esc(k), format!("{} {}", n, bar(*n, max)), pct(*n, total)])
-        .collect();
-    out.push_str("<div>");
-    let _ = write!(out, "<h3>{}</h3>", esc(title));
-    table(out, &[title, "Installs", "Share"], &rows);
-    out.push_str("</div>");
-}
-
-const CSS: &str = ":root{--bg:#f6f7f9;--fg:#1d2330;--muted:#667085;--card:#fff;--line:#e4e7ec;--accent:#3b82f6}@media (prefers-color-scheme:dark){:root{--bg:#0f1117;--fg:#e6e8ee;--muted:#98a2b3;--card:#171a22;--line:#262b36;--accent:#60a5fa}}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,sans-serif}main{max-width:1100px;margin:0 auto;padding:24px 16px}h1{margin:0 0 4px}h2{margin:32px 0 8px}h3{margin:16px 0 6px;font-size:15px}.muted{color:var(--muted)}.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:16px}.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}.card b{display:block;font-size:26px}.card span{color:var(--muted)}table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden;display:block;overflow-x:auto}th,td{padding:6px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;white-space:nowrap}th{color:var(--muted);font-weight:600}code{font-size:12px}.bar{display:inline-block;width:80px;height:6px;background:var(--line);border-radius:3px;margin-left:6px;vertical-align:middle}.bar span{display:block;height:100%;background:var(--accent);border-radius:3px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}";
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn record(day: &str, install: &str, version: &str, events: Value) -> Value {
-        serde_json::json!({
-            "received_at": format!("{}T12:00:00Z", day),
-            "payload": {
-                "channel": "stable",
-                "installation_id": install,
-                "session_id": format!("{}-s", install),
-                "app_version": version,
-                "os": "windows",
-                "events": events,
-            }
-        })
-    }
-
-    fn day(s: &str) -> NaiveDate {
-        NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
-    }
-
-    fn ts(s: &str) -> i64 {
-        day(s).and_hms_opt(11, 0, 0).unwrap().and_utc().timestamp()
-    }
-
-    #[test]
-    fn summarises_usage_behaviour() {
-        let since = day("2026-01-01");
-        let screen = |screen: &str, next: &str, first: Value, pause: u64, dead: Value| {
-            serde_json::json!({ "kind": "ui_screen", "ts": ts("2026-03-02"), "props": {
-                "screen": screen, "next": next, "dwell_s": 10, "first_action_s": first,
-                "longest_pause_s": pause, "back": 0, "clicks": { "btn-search": 1 }, "dead": dead,
-            } })
-        };
-        let events = parse_record(
-            &record(
-                "2026-03-02",
-                "a",
-                "1.5.0",
-                serde_json::json!([
-                    screen("source.search", "select", serde_json::json!(2), 5, serde_json::json!({ "header__subtitle": 2 })),
-                    screen("select", "exit", Value::Null, 45, serde_json::json!({})),
-                ]),
-            ),
-            since,
-            true,
-        );
-        let b = behaviour(&events);
-        assert_eq!(b.funnel[0], ("Opened a source", 1));
-        assert_eq!(b.funnel[1], ("Picked depots", 1));
-        assert_eq!(b.funnel[2], ("Started a download", 0));
-        let select = b.screens.iter().find(|r| r.screen == "select").unwrap();
-        assert_eq!((select.no_action, select.long_pause), (1, 1));
-        assert_eq!(b.dead[0].key, vec!["source.search".to_string(), "header__subtitle".to_string()]);
-        assert_eq!(b.dead[0].count, 2);
-        assert!(render(&events, day("2026-03-03"), 90).contains("Usage behaviour"));
-    }
-
-    #[test]
-    fn interrupted_jobs_are_matched_only_within_the_same_installation() {
-        let since = day("2026-01-01");
-        let mut events = Vec::new();
-        for install in ["first", "second"] {
-            events.extend(parse_record(&record("2026-03-02", install, "2.0.0", serde_json::json!([
-                {"kind":"download_started", "props":{"job":"abc"}}
-            ])), since, false));
-        }
-        events.extend(parse_record(&record("2026-03-03", "first", "2.0.1", serde_json::json!([
-            {"kind":"download_interrupted", "props":{"job":"abc","step":"download"}}
-        ])), since, false));
-        let stats = versions(&events);
-        assert_eq!(stats.iter().map(|(_, v)| v.interrupted).sum::<usize>(), 1);
-        assert_eq!(stats.iter().map(|(_, v)| v.lost).sum::<usize>(), 1);
-        assert_eq!(stats.iter().map(|(_, v)| v.failed).sum::<usize>(), 0);
-    }
-
-    #[test]
-    fn counts_outcomes_and_lost_downloads_per_version() {
-        let since = day("2026-01-01");
-        let mut events = parse_record(
-            &record(
-                "2026-03-02",
-                "a",
-                "1.5.0",
-                serde_json::json!([
-                    { "kind": "download_started", "ts": ts("2026-03-02"), "props": { "job": "1" } },
-                    { "kind": "download_completed", "ts": ts("2026-03-02"), "props": { "job": "1", "outcome": "complete" } },
-                    { "kind": "download_started", "ts": ts("2026-03-02"), "props": { "job": "2" } },
-                ]),
-            ),
-            since,
-            false,
-        );
-        events.extend(parse_record(
-            &record(
-                "2026-03-03",
-                "b",
-                "1.5.0",
-                serde_json::json!([
-                    { "kind": "download_completed", "ts": ts("2026-03-03"), "props": { "outcome": "failed", "fail_stage": "depot_key" } },
-                    { "kind": "download_completed", "ts": ts("2026-03-03"), "props": { "success": true } }
-                ]),
-            ),
-            since,
-            false,
-        ));
-        let list = versions(&events);
-        let (v, s) = &list[0];
-        assert_eq!(v, "1.5.0");
-        assert_eq!((s.started, s.complete, s.failed, s.lost, s.installs), (2, 2, 1, 1, 2));
-        assert_eq!(s.success_rate(), Some(2.0 / 3.0));
-    }
-
-    #[test]
-    fn dev_builds_are_left_out_unless_asked() {
-        let mut r = record("2026-03-02", "a", "1.5.0", serde_json::json!([{ "kind": "app_start", "ts": ts("2026-03-02") }]));
-        r["payload"]["channel"] = serde_json::json!("dev-local");
-        assert!(parse_record(&r, day("2026-01-01"), false).is_empty());
-        assert_eq!(parse_record(&r, day("2026-01-01"), true).len(), 1);
-    }
-
-    #[test]
-    fn daily_active_is_an_average_over_thirty_days() {
-        let events: Vec<Ev> = (1..=30)
-            .flat_map(|i| {
-                let d = day("2026-04-01") - Duration::days(i);
-                parse_record(
-                    &record(&d.to_string(), if i % 2 == 0 { "a" } else { "b" }, "1.5.0", serde_json::json!([{ "kind": "app_start", "ts": d.and_hms_opt(1, 0, 0).unwrap().and_utc().timestamp() }])),
-                    day("2026-01-01"),
-                    false,
-                )
-            })
-            .collect();
-        let act = activity(&events, day("2026-04-01"));
-        assert!((act.dau - 1.0).abs() < 1e-9);
-        assert!((act.wau - 2.0).abs() < 0.3);
-    }
-
-    #[test]
-    fn languages_count_the_newest_locale_per_install() {
-        let mut a = record("2026-03-02", "a", "1.5.1", serde_json::json!([{ "kind": "app_start", "ts": ts("2026-03-02"), "props": { "settings": { "game_language": "german" } } }]));
-        a["payload"]["locale"] = serde_json::json!("de");
-        let mut b = record("2026-03-03", "b", "1.5.1", serde_json::json!([{ "kind": "app_start", "ts": ts("2026-03-03") }]));
-        b["payload"]["locale"] = serde_json::json!("en");
-        let old = record("2026-03-01", "c", "1.4.3", serde_json::json!([{ "kind": "app_start", "ts": ts("2026-03-01") }]));
-        let mut events = parse_record(&a, day("2026-01-01"), false);
-        events.extend(parse_record(&b, day("2026-01-01"), false));
-        events.extend(parse_record(&old, day("2026-01-01"), false));
-        let html = render(&events, day("2026-03-10"), 30);
-        let section = &html[html.find("<h2>Languages").unwrap()..html.find("<h2>Platforms").unwrap()];
-        assert!(section.contains("<td>de</td>"));
-        assert!(section.contains("<td>en</td>"));
-        assert!(section.contains("<td>german</td>"));
-        assert!(!section.contains("<td>unknown</td>"));
-    }
-
-    #[test]
-    fn sessions_use_heartbeats_and_fall_back_to_event_span() {
-        let start = ts("2026-03-02");
-        let mut tui = record("2026-03-02", "a", "1.5.1", serde_json::json!([
-            { "kind": "app_start", "ts": start },
-            { "kind": "heartbeat", "ts": start + 900, "props": { "uptime_min": 15, "active_min": 5, "downloading": true } },
-            { "kind": "session_end", "ts": start + 1800, "props": { "uptime_min": 30, "active_min": 10 } },
-        ]));
-        tui["payload"]["frontend"] = serde_json::json!("tui");
-        let old = record("2026-03-02", "b", "1.4.3", serde_json::json!([
-            { "kind": "app_start", "ts": start },
-            { "kind": "search_performed", "ts": start + 600 },
-        ]));
-        let mut events = parse_record(&tui, day("2026-01-01"), false);
-        events.extend(parse_record(&old, day("2026-01-01"), false));
-        let stats = sessions(&events);
-        let tui = stats.iter().find(|s| s.frontend == "TUI").unwrap();
-        assert_eq!(tui.avg_min, 30.0);
-        assert_eq!(tui.avg_active_min, Some(10.0));
-        assert!((tui.background_share.unwrap() - 2.0 / 3.0).abs() < 1e-9);
-        assert_eq!(tui.downloading_share, 1.0);
-        let gui = stats.iter().find(|s| s.frontend == "GUI").unwrap();
-        assert_eq!((gui.measured, gui.avg_min), (0, 10.0));
-        let all = stats.iter().find(|s| s.frontend == "All").unwrap();
-        assert_eq!(all.sessions, 2);
-    }
-
-    #[test]
-    fn feature_usage_splits_by_frontend_and_lists_unused_features() {
-        let mut cli = record("2026-03-02", "a", "1.5.1", serde_json::json!([
-            { "kind": "cli_command", "ts": ts("2026-03-02"), "props": { "command": "download" } },
-            { "kind": "settings_saved", "ts": ts("2026-03-02"), "props": { "keys": ["proxy", "max_retries"] } },
-            { "kind": "game_data_written", "ts": ts("2026-03-02"), "props": { "source": "keyless", "media": "images", "notes": ["needsKey", "leaderboardsFailed"] } },
-            { "kind": "controller_applied", "ts": ts("2026-03-02"), "props": { "source": "steam", "sets": "2-5", "glyphs": true, "variant": "experimental", "steam_input": false, "notes": ["none"] } },
-        ]));
-        cli["payload"]["frontend"] = serde_json::json!("cli");
-        cli["payload"]["package"] = serde_json::json!("docker");
-        let events = parse_record(&cli, day("2026-01-01"), false);
-        let usage = feature_usage(&events);
-        let row = usage.iter().find(|r| r.feature == "CLI command").unwrap();
-        assert_eq!((row.detail.as_str(), row.count, row.by_frontend), ("download", 1, [0, 0, 1]));
-        assert!(usage.iter().any(|r| r.feature == "Settings changed" && r.detail == "proxy"));
-        assert!(usage.iter().any(|r| r.feature == "Steamless" && r.count == 0));
-        assert!(usage.iter().any(|r| r.feature == "Controller layout" && r.detail == "steam"));
-        assert!(usage.iter().any(|r| r.feature == "Controller: button icons" && r.detail == "true"));
-        assert!(usage.iter().any(|r| r.feature == "Game data: media" && r.detail == "images"));
-        let problems: Vec<&str> = usage.iter().filter(|r| r.feature == "Game data: problems").map(|r| r.detail.as_str()).collect();
-        assert_eq!(problems.len(), 2);
-        assert!(problems.contains(&"needsKey") && problems.contains(&"leaderboardsFailed"));
-        let fronts = frontends(&events, day("2026-03-05"));
-        assert_eq!(fronts.iter().find(|f| f.name.starts_with("Docker")).unwrap().installs, 1);
-    }
-
-    #[test]
-    fn report_keeps_legacy_results_and_separates_confirmation_requests() {
-        let events = parse_record(&record("2026-03-02", "a", "2.0.1", serde_json::json!([
-            {"kind":"library_added","props":{"ok":false}},
-            {"kind":"library_added","props":{"ok":true}},
-            {"kind":"library_added","props":{"outcome":"needs_confirmation"}},
-            {"kind":"patch_applied","props":{"fail_stage":"command","fail_class":"cache_write_failed"}},
-            {"kind":"download_completed","props":{"outcome":"partial","keyless":"3-4","fail_stage":"depot_key"}}
-        ])), day("2026-01-01"), false);
-        let results = group(&events, "library_added", |_| true, &["$library_outcome"]);
-        assert_eq!(results.len(), 3);
-        assert!(results.iter().all(|row| row.count == 1));
-        let html = render(&events, day("2026-03-10"), 30);
-        for label in ["needs_confirmation", "cache_write_failed", "3-4", "depot_key"] {
-            assert!(html.contains(label), "{label}");
-        }
-    }
-
-    #[test]
-    fn render_escapes_reported_text() {
-        let events = parse_record(
-            &record(
-                "2026-03-02",
-                "a",
-                "1.5.0",
-                serde_json::json!([{ "kind": "crash", "ts": ts("2026-03-02"), "props": { "source": "js", "location": "app.js:1", "message": "<script>" } }]),
-            ),
-            day("2026-01-01"),
-            false,
-        );
-        let html = render(&events, day("2026-03-10"), 30);
-        assert!(html.contains("&lt;script&gt;"));
-        assert!(!html.contains("<script>"));
-    }
-}
+mod tests;
