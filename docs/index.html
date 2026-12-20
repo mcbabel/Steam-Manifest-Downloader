@@ -589,7 +589,11 @@
               <code>paru -S steam-manifest-downloader-terminal-bin</code>
               <button class="copy" type="button" data-copy="paru -S steam-manifest-downloader-terminal-bin" aria-label="Copy the paru command for the terminal version"><span class="copy__label">Copy</span></button>
             </div>
-            <p class="cmd__note">Terminal version, installs <code>smd</code>.</p>
+            <p class="cmd__note">Terminal version. After installation, run this command or look for Steam Manifest Downloader – Terminal in your app menu.</p>
+            <div class="cmd">
+              <code>smd</code>
+              <button class="copy" type="button" data-copy="smd" aria-label="Copy the command to start the installed terminal app"><span class="copy__label">Copy</span></button>
+            </div>
           </article>
 
           <article class="route">
@@ -627,10 +631,27 @@
             <p class="cmd__note">Downloads use the built-in downloader. Windows games run in CrossOver, Whisky or Wine. Something wrong? <a href="https://github.com/MCbabel/Steam-Manifest-Downloader/issues/new?template=bug_report.yml">Report it</a>, Mac testers are very welcome.</p>
           </article>
 
-          <article class="route">
+          <article class="route route--terminal">
             <p class="route__tag">Servers, scripts, Docker</p>
             <h3>Terminal version</h3>
-            <p>The terminal version is a single file per system on the <a href="https://github.com/MCbabel/Steam-Manifest-Downloader/releases/latest">releases page</a>, <code>Steam-Manifest-Downloader-Terminal_&lt;version&gt;_linux-x64</code>, <code>_windows-x64.exe</code> or <code>_macos-universal.tar.gz</code> (beta). Start it without arguments for the terminal interface, or use its commands. On Arch it is in the AUR as <code>steam-manifest-downloader-terminal-bin</code>. The same program is published as a Docker image:</p>
+            <p>Run <code>smd</code> in a terminal after installing the AUR package. If the Windows installer offers the optional <strong>Terminal (smd)</strong> component, select it and open a new Command Prompt to use the same command.</p>
+            <p>For a portable copy, run the command for your system in the download folder.</p>
+            <p><a data-terminal-download="linux" href="https://github.com/MCbabel/Steam-Manifest-Downloader/releases/latest">Download for Linux x64</a> · Save the file as <code>smd</code>.</p>
+            <div class="cmd">
+              <code>chmod +x ./smd &amp;&amp; ./smd</code>
+              <button class="copy" type="button" data-copy="chmod +x ./smd &amp;&amp; ./smd" aria-label="Copy the command to start the terminal app on Linux x64"><span class="copy__label">Copy</span></button>
+            </div>
+            <p><a data-terminal-download="windows" href="https://github.com/MCbabel/Steam-Manifest-Downloader/releases/latest">Download for Windows x64</a> · Save the file as <code>smd.exe</code>. Open Command Prompt or PowerShell.</p>
+            <div class="cmd">
+              <code>.\smd.exe</code>
+              <button class="copy" type="button" data-copy=".\smd.exe" aria-label="Copy the command to start the terminal app on Windows x64"><span class="copy__label">Copy</span></button>
+            </div>
+            <p><a data-terminal-download="macos" href="https://github.com/MCbabel/Steam-Manifest-Downloader/releases/latest">Download for macOS universal (beta)</a> · Extract the archive. Open <code>SMD Terminal.command</code> if included, or run this in the extracted folder.</p>
+            <div class="cmd">
+              <code>./smd</code>
+              <button class="copy" type="button" data-copy="./smd" aria-label="Copy the command to start the terminal app on macOS universal (beta)"><span class="copy__label">Copy</span></button>
+            </div>
+            <p>For Docker, this example downloads App ID 220.</p>
             <div class="cmd">
               <code>docker run --rm -v smd-data:/data -v "$PWD/games:/games" ghcr.io/mcbabel/steam-manifest-downloader download 220</code>
               <button class="copy" type="button" data-copy='docker run --rm -v smd-data:/data -v "$PWD/games:/games" ghcr.io/mcbabel/steam-manifest-downloader download 220' aria-label="Copy the docker run command that downloads App ID 220"><span class="copy__label">Copy</span></button>

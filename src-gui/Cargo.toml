@@ -75,9 +75,11 @@ path = "steam-manifest-downloader"
 main = true
 
 [package.metadata.packager.nsis]
+template = "../packaging/windows-installer/installer.nsi"
 installer-mode = "currentUser"
 installer-icon = "assets/icons/icon.ico"
 languages = ["English", "German"]
+custom-language-file = { German = "../packaging/windows-installer/German.nsh" }
 appdata-paths = ["$APPDATA/$IDENTIFIER", "$LOCALAPPDATA/$IDENTIFIER"]
 
 [package.metadata.packager.macos]

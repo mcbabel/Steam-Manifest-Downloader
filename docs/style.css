@@ -1002,6 +1002,8 @@ code {
   border: 1px solid var(--w-rule);
   background: var(--w-paper-deep);
 }
+.route--terminal .cmd:has(+ p:not(.cmd__note)) { margin-bottom: var(--s4); }
+.route--terminal > p:has([data-terminal-download]) { margin-bottom: var(--s2); }
 .cmd code {
   flex: 1 1 auto;
   min-width: 0;

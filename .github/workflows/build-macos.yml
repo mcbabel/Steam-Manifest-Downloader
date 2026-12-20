@@ -118,7 +118,8 @@ jobs:
         run: |
           mkdir -p dist/dmg dist/tui
           cp "$DMG" "dist/dmg/Steam-Manifest-Downloader_${LABEL}_macos-universal.dmg"
-          tar -czf "dist/tui/Steam-Manifest-Downloader-Terminal_${LABEL}_macos-universal.tar.gz" -C tui-stage smd
+          install -m 755 "packaging/macos/SMD Terminal.command" "tui-stage/SMD Terminal.command"
+          tar -czf "dist/tui/Steam-Manifest-Downloader-Terminal_${LABEL}_macos-universal.tar.gz" -C tui-stage smd "SMD Terminal.command"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -186,6 +187,8 @@ jobs:
           file "$SMD"
           "$SMD" --version
           "$SMD" --help
+          test -x "$RUNNER_TEMP/SMD Terminal.command"
+          test "$("$RUNNER_TEMP/SMD Terminal.command" --version)" = "$("$SMD" --version)"
 
       - uses: actions/upload-artifact@v7
         if: always()

@@ -236,7 +236,14 @@ or use the subcommands on a server, in Docker or in scripts.
 **Download:** `Steam-Manifest-Downloader-Terminal_<version>_linux-x64`, `Steam-Manifest-Downloader-Terminal_<version>_windows-x64.exe`
 or `Steam-Manifest-Downloader-Terminal_<version>_macos-universal.tar.gz` (beta)
 from [**Releases**](../../releases). On Arch, CachyOS and Manjaro, `paru -S steam-manifest-downloader-terminal-bin`
-installs it as `smd`.
+installs it as `smd`. Run `smd` in a terminal or look for **Steam Manifest Downloader – Terminal**
+in your application menu. Older packages only provide the command.
+
+On Windows, select **Terminal (smd)** if the installer offers it.
+Use the Start menu shortcut or run `smd` in a new Command Prompt.
+For a portable copy, save the terminal download as `smd.exe` and run `.\smd.exe` from its folder.
+Silent installs accept `/S /TERMINAL=1` to include the client and `/S /TERMINAL=0` to remove it.
+The default keeps your previous selection. On a fresh install the client is optional and off by default.
 
 The standard `smd` release uses the Rust downloader. The static Linux build
 also runs on Alpine. If you build with `--features embedded-ddm`, the optional
@@ -248,11 +255,11 @@ chmod +x Steam-Manifest-Downloader-Terminal_*_linux-x64
 ./Steam-Manifest-Downloader-Terminal_*_linux-x64
 ```
 
-On macOS, unpack it and allow the binary once:
+On macOS, extract the archive and double-click `SMD Terminal.command` if included. Keep it next to `smd`. You can also start it from Terminal.
 
 ```bash
 tar -xzf Steam-Manifest-Downloader-Terminal_*_macos-universal.tar.gz
-xattr -d com.apple.quarantine smd 2>/dev/null; ./smd
+./smd
 ```
 
 ### Interactive UI
@@ -455,6 +462,7 @@ To try it while developing, `cargo run -p smd-gui` is enough.
 #### Windows installer
 
 ```bash
+cargo build --release --locked -p smd-gui -p smd-tui
 cargo packager --release -p smd-gui --formats nsis
 ```
 

@@ -63,7 +63,9 @@ jobs:
           esac
           git clone "ssh://aur@aur.archlinux.org/$PKG.git" aur
           cp "packaging/aur/$PKG/PKGBUILD" aur/PKGBUILD
-          sed -i -e "s/^pkgver=.*/pkgver=$VERSION/" -e "s/^pkgrel=.*/pkgrel=1/" aur/PKGBUILD
+          if ! grep -Fxq "pkgver=$VERSION" aur/PKGBUILD; then
+            sed -i -e "s/^pkgver=.*/pkgver=$VERSION/" -e "s/^pkgrel=.*/pkgrel=1/" aur/PKGBUILD
+          fi
           useradd -m builder
           chown -R builder aur
           su builder -c "cd aur && updpkgsums && makepkg --printsrcinfo > .SRCINFO"

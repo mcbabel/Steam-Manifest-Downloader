@@ -17,7 +17,7 @@ jobs:
           tool: cargo-packager@0.11.8
 
       - name: Build
-        run: cargo build --release --locked -p smd-gui
+        run: cargo build --release --locked -p smd-gui -p smd-tui
 
       - name: Build installer
         shell: bash
