@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Documentation: Steam Manifest Downloader</title>
-<meta name="description" content="Install, use, configure and build Steam Manifest Downloader 2.0.0 for Windows, Linux and macOS (beta). Includes terminal commands, Docker and troubleshooting.">
+<meta name="description" content="Install, use, configure and build Steam Manifest Downloader 2.0.1 for Windows, Linux and macOS (beta). Includes terminal commands, Docker and troubleshooting.">
 <meta name="theme-color" content="#06060A">
 <link rel="canonical" href="https://smd.mcbabel.de/documentation/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Steam Manifest Downloader">
 <meta property="og:locale" content="en_US">
 <meta property="og:title" content="Documentation, Steam Manifest Downloader">
-<meta property="og:description" content="Install, use, configure and build Steam Manifest Downloader 2.0.0 for Windows, Linux and macOS (beta). Includes terminal commands, Docker and troubleshooting.">
+<meta property="og:description" content="Install, use, configure and build Steam Manifest Downloader 2.0.1 for Windows, Linux and macOS (beta). Includes terminal commands, Docker and troubleshooting.">
 <meta property="og:url" content="https://smd.mcbabel.de/documentation/">
 <meta property="og:image" content="https://smd.mcbabel.de/og.png">
 <meta property="og:image:width" content="1200">
@@ -19,7 +19,7 @@
 <meta property="og:image:alt" content="Steam Manifest Downloader: download Steam depots from a .lua or .st manifest file or an App ID">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Documentation, Steam Manifest Downloader">
-<meta name="twitter:description" content="Install, use, configure and build Steam Manifest Downloader 2.0.0.">
+<meta name="twitter:description" content="Install, use, configure and build Steam Manifest Downloader 2.0.1.">
 <meta name="twitter:image" content="https://smd.mcbabel.de/og.png">
 <link rel="icon" href="../icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="../apple-touch-icon.png">
@@ -38,7 +38,7 @@
    "headline": "Steam Manifest Downloader documentation",
    "url": "https://smd.mcbabel.de/documentation/",
    "inLanguage": "en",
-   "dateModified": "2026-12-13",
+   "dateModified": "2026-12-20",
    "about": {
     "@id": "https://smd.mcbabel.de/#app"
    },
@@ -82,7 +82,7 @@
     <a class="brand" href="../" aria-label="Steam Manifest Downloader, home">
       <img src="../icon.svg" alt="" width="26" height="26" decoding="async">
       <span class="brand__mark">SMD</span>
-      <span class="brand__ver">2.0.0</span>
+      <span class="brand__ver">2.0.1</span>
     </a>
     <nav class="nav" aria-label="Site">
       <a href="../">Home</a>
@@ -126,7 +126,7 @@
     </div>
 
     <div class="wrap">
-      <p class="kicker hero__kicker"><span class="kicker__idx">00</span> Reference for version 2.0.0</p>
+      <p class="kicker hero__kicker"><span class="kicker__idx">00</span> Reference for version 2.0.1</p>
 
       <h1 id="h-doc" class="display">
         <span class="ln ln-1">Documentation</span>
@@ -594,7 +594,7 @@ paru -S steam-manifest-downloader</code></pre>
               <p>The application then parses the file and extracts all depot IDs, manifest IDs, app IDs and depot keys contained within.</p>
               <div class="note">
                 <p class="note__tag">Tip</p>
-                <p>You can upload multiple files. Each new upload merges its data with any previously loaded depots.</p>
+                <p>On Wayland, you can drag a local file from Dolphin into the upload area on KDE Plasma or Niri. Drop one file at a time. If you already have depots open, return to the upload screen first.</p>
               </div>
 
               <h3 id="step-select">Step 2: select manifests <a class="alink" href="#step-select" aria-label="Permalink to Step 2: select manifests">#</a></h3>
@@ -602,7 +602,9 @@ paru -S steam-manifest-downloader</code></pre>
               <ul>
                 <li><strong>Select and deselect</strong> individual depots using the checkboxes</li>
                 <li>Use <strong>Select all</strong> or <strong>Deselect all</strong> for bulk actions</li>
-                <li>Press <strong>Newest manifests</strong> to set every depot to its newest manifest from Steam in one go. One request covers all depots, a depot that already has the newest one stays as it is, and a manifest you entered or uploaded yourself is never replaced. <strong>Settings → Depot selection → Always the newest manifests</strong> does this whenever a game is loaded, and updates from the history always do it</li>
+                <li>Press <strong>Newest manifests</strong> to look up public IDs for the loaded depots. SMD keeps IDs you entered and files you selected. A message tells you if no public IDs match. To refresh on every import, enable <strong>Settings → Depot selection → Always the newest manifests</strong>. Updates from History already do this</li>
+                <li>If keys are missing, SMD lists up to five affected depot IDs before you start a download or update or add it to the queue. Review your selection or continue if a source can supply the keys later</li>
+                <li>If a selected depot still has no valid ID, enter the ID, upload its <code>.manifest</code> file or deselect that depot before you start the download</li>
                 <li><strong>Search and filter</strong> depots by ID or name using the search bar</li>
                 <li>View <strong>app details</strong> fetched from the Steam Store API, such as the game name and icon</li>
               </ul>
@@ -671,11 +673,11 @@ paru -S steam-manifest-downloader</code></pre>
               <ul>
                 <li>Browse manually for the <code>.exe</code> if auto detection picked the wrong one</li>
                 <li>Toggle <strong>Desktop shortcut</strong> and <strong>Start menu shortcut</strong> independently</li>
-                <li>Toggle <strong>Also add to Steam library</strong> to chain the Steam integration, described in the next part</li>
+                <li>Choose <strong>Also add to Steam library</strong> to use the same executable in Steam. If that step fails, you can retry it or skip it without creating the Windows shortcuts again</li>
               </ul>
               <p>Shortcuts are written as <code>.lnk</code> files through the Windows Shell API, directly from the app. PowerShell, which is often blocked on managed PCs, is only used as a fallback if that fails, with user derived values passed through environment variables so there is no string interpolation and no script injection.</p>
 
-              <h4 id="linux-add-to-steam-library">Linux: add to Steam library <a class="alink" href="#linux-add-to-steam-library" aria-label="Permalink to Linux: add to Steam library">#</a></h4>
+              <h4 id="linux-add-to-steam-library">Add to the Steam library <a class="alink" href="#linux-add-to-steam-library" aria-label="Permalink to adding a game to Steam">#</a></h4>
               <p>The app detects your Steam installation, at <code>~/.steam/steam/</code>, <code>~/.steam/root/</code>, <code>~/.local/share/Steam/</code>, the Flatpak or the Snap path, and on Windows through the <code>SteamPath</code> and <code>InstallPath</code> registry values (no administrator rights needed) or <code>Program Files</code>, and the active user, via the <code>MostRecent=1</code> flag in <code>loginusers.vdf</code>.</p>
               <p>If Steam is installed somewhere else, choose the folder that contains <code>steam.exe</code> or <code>steam.sh</code> under <strong>Settings → Steam folder</strong>, or with <strong>Choose Steam folder</strong> right where the app says Steam was not found. The setting shows which installation and account it found, or why a folder does not work, for example when nobody has signed in to Steam there yet. In the terminal version the field is under <strong>Settings → Downloads</strong>.</p>
               <p>Steam rewrites <code>shortcuts.vdf</code> when it exits, which would drop a freshly added entry. So before anything is written, SMD checks whether Steam is running. If it is, you can close Steam yourself and try again, or let the app close Steam, add the entry and start Steam again. This applies to the Windows toggle <strong>Also add to Steam library</strong> as well.</p>
@@ -683,7 +685,7 @@ paru -S steam-manifest-downloader</code></pre>
               <ol>
                 <li>Download the <strong>banner</strong>, <strong>hero</strong>, <strong>logo</strong> and <strong>icon</strong> images from the Steam CDN, using the icon hash from <code>api.steamcmd.net</code></li>
                 <li>Save them into <code>~/.steam/steam/userdata/&lt;user&gt;/config/grid/</code> with the naming Steam expects: <code>&lt;shortcutid&gt;.jpg</code>, <code>&lt;shortcutid&gt;p.jpg</code>, <code>&lt;shortcutid&gt;_hero.jpg</code>, <code>&lt;shortcutid&gt;_logo.png</code> and <code>&lt;shortcutid&gt;_icon.jpg</code></li>
-                <li>Parse the existing binary <code>shortcuts.vdf</code> file, with a backup, append a new shortcut entry, and write it back</li>
+                <li>Back up existing entries before replacing <code>shortcuts.vdf</code>. If SMD cannot read, parse or back up this file, it leaves it unchanged</li>
                 <li>Generate the shortcut AppID as <code>CRC32(exe_path + app_name) | 0x80000000</code>, which is Steam compatible and deterministic</li>
               </ol>
               <p>The Linux step also supports <strong>launch options</strong>, for example <code>%command%</code>, and a <strong>display name</strong> field. The new entry appears the next time Steam starts. For Windows games on Linux: right click the new entry in Steam, open Properties, then Compatibility, then enable Proton.</p>
@@ -887,9 +889,9 @@ addappid(1995891, 0, "a1b2c3d4e5f6...")
 setManifestid(1995891, "3438272076824159257")</code></pre>
               </div>
               <ul>
-                <li><code>addappid(depotId)</code> registers a depot ID</li>
+                <li><code>addappid(appId)</code> registers an app ID</li>
                 <li><code>addappid(depotId, 0, "hexKey")</code> registers a depot with a decryption key</li>
-                <li><code>setManifestid(depotId, "manifestId")</code> associates a manifest ID with a depot</li>
+                <li><code>setManifestid(depotId, "manifestId")</code> associates a manifest ID with a depot. SMD reads all digits of the ID with double quotes, single quotes or no quotes. A space before the opening parenthesis is also valid</li>
                 <li><code>setManifestid(depotId, "manifestId", sizeBytes)</code> is the same as above plus an explicit install size hint. SMD picks up the size and shows it next to the depot in step 2 if no <code>.json</code> sidecar is present</li>
               </ul>
               <div class="snip">
@@ -1024,6 +1026,7 @@ setManifestid(1392863, "4398981003384795747", 13789896785)</code></pre>
 
               <h4 id="anonymous-telemetry-opt-in">Anonymous telemetry, opt in <a class="alink" href="#anonymous-telemetry-opt-in" aria-label="Permalink to Anonymous telemetry, opt in">#</a></h4>
               <p>SMD can send anonymous usage counters, meaning which features get used, to the maintainer's server to help prioritise development. Events are end to end encrypted with an embedded public key, so only the maintainer's server can decrypt them. It is disabled by default, the choice is asked on first launch, and it can be changed here anytime. When it is on, crashes, the names of error messages you saw and downloads that stopped because the app closed are reported too, so bugs get fixed even when nobody opens an issue. Never sent: game IDs, depot IDs, file contents, error texts, paths, IP addresses, account info. The full list is in <a href="https://github.com/MCbabel/Steam-Manifest-Downloader/blob/main/PRIVACY.md">PRIVACY.md</a>.</p>
+              <p>With statistics enabled, SMD reports which service supplied manifest IDs and whether a bulk refresh found IDs for all, some or none of the loaded depots. For eligible native downloads it reports a speed range based on newly written data over the whole job. It excludes cached data and keeps exact speeds on your device. Missing key counts are grouped into ranges. Steam confirmation prompts and failed library entries are counted separately.</p>
               <p><strong>Usage behaviour</strong> has its own switch below it and its own question on first launch (<strong>Allow everything</strong>, <strong>Statistics only</strong> or <strong>No thanks</strong>). With it, the app and the terminal interface also record how you move through them: which screens you open and for how long, which controls you use, clicks on things that are not clickable, fast repeated clicks, long pauses and going back. It shows where people get stuck and what needs a better explanation. Controls are named by their internal id, never by text, and nothing you type is recorded. If you agreed to the statistics in an earlier version, the app asks once before adding it.</p>
               <p><strong>Report a bug</strong>, the bug icon in the header or the button here, opens a short form for a summary, what happened, the steps and what you expected. Diagnostic info is attached by default and the last lines of the download log on request. GitHub then opens in your browser with a new issue filled in, so you can check and edit everything before you send it. After a failed download, <strong>Report this error</strong> next to the result fills in the error message for you.</p>
               <p><strong>Copy Diagnostic Info</strong> copies the version, platform, install type and engine for bug reports. With telemetry on it also contains a short diagnostic ID, which lets the maintainer find the errors your app reported.</p>
@@ -1557,7 +1560,7 @@ dotnet publish -c Release -r linux-x64 --self-contained true \
             <div class="rail">
               <p class="kicker"><span class="kicker__idx">10</span> Download</p>
               <span class="rail__rule" aria-hidden="true"></span>
-              <span class="chip chip--key">2.0.0</span>
+              <span class="chip chip--key">2.0.1</span>
             </div>
             <h2 id="h-next" class="h2-close">Get the latest stable release. <a class="alink" href="#next" aria-label="Permalink to downloads">#</a></h2>
             <p class="lead-paper">Windows installer and standalone ZIP, Linux AppImage, AUR packages for Arch, CachyOS and Manjaro, a macOS DMG in beta, the terminal version and a Docker image. Source under GPL-2.0.</p>
@@ -1612,7 +1615,7 @@ dotnet publish -c Release -r linux-x64 --self-contained true \
     </div>
   </div>
   <div class="wrap foot__bar">
-    <span>Version 2.0.0</span>
+    <span>Version 2.0.1</span>
     <span>GPL-2.0</span>
     <span>Written in Rust</span>
   </div>
