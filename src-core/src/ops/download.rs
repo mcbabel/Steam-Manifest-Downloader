@@ -204,8 +204,9 @@ pub async fn start_download(
     sink: Sink,
     state: &AppState,
     app_data_dir: &Path,
-    config: DownloadConfig,
+    mut config: DownloadConfig,
 ) -> Result<serde_json::Value, String> {
+    crate::services::depot_select::unique_depots(&mut config.depots, |d| &d.depot_id);
     validate_download_ids(&config)?;
 
     let job_id = Uuid::new_v4().to_string();
@@ -246,10 +247,13 @@ pub async fn start_download(
             }
         }
     }
-    let folder_style = match &config.folder_style {
-        Some(s) => s.clone(),
-        None => crate::services::settings::load_settings(app_data_dir).await.folder_style,
-    };
+    let settings = crate::services::settings::load_settings(app_data_dir).await;
+    let folder_style = config.folder_style.clone().unwrap_or(settings.folder_style);
+    config.folder_style = Some(folder_style.clone());
+    config.game_name = Some(game_name.clone().unwrap_or_default());
+    config.header_image = header_image.clone();
+    config.download_location = Some(base_dir.to_string_lossy().into_owned());
+    config.like_steam.get_or_insert(settings.auto_select_depots);
     let folder_name = steam_store_api::game_folder_name(&config.app_id, game_name.as_deref(), &folder_style);
 
     let update = update_target.is_some();
@@ -273,6 +277,30 @@ pub async fn start_download(
         .await
         .map_err(|e| e.to_string())??;
 
+    let started_at = chrono::Utc::now().to_rfc3339();
+    let mut snapshot = serde_json::to_value(&config).map_err(|e| e.to_string())?;
+    crate::services::config_secrets::strip(&mut snapshot);
+    let recovery = history::HistoryEntry {
+        id: job_id.clone(),
+        app_id: config.app_id.clone(),
+        game_name: game_name.clone(),
+        header_image: header_image.clone(),
+        depot_count: config.depots.len(),
+        depots_downloaded: 0,
+        status: "cancelled_resumable".into(),
+        download_dir: download_dir.to_string_lossy().into_owned(),
+        started_at: started_at.clone(),
+        completed_at: None,
+        source_repo: None,
+        depot_ids: config.depots.iter().map(|d| d.depot_id.clone()).collect(),
+        resume_payload: Some(snapshot.clone()),
+        size_bytes: None,
+    };
+    let data = app_data_dir.to_owned();
+    let pending = tokio::task::spawn_blocking(move || history::recovery::Pending::start(&data, recovery))
+        .await.map_err(|e| e.to_string())?
+        .map_err(|e| format!("Could not save download recovery data: {e}"))?;
+
     {
         let mut jobs = state.active_jobs.lock().await;
         jobs.insert(
@@ -283,11 +311,8 @@ pub async fn start_download(
                 depot_dirs: Vec::new(),
                 cancel_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 pause_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                config_snapshot: serde_json::to_value(&config).ok().map(|mut v| {
-                    crate::services::config_secrets::strip(&mut v);
-                    v
-                }),
-                started_at: Some(chrono::Utc::now().to_rfc3339()),
+                config_snapshot: Some(snapshot),
+                started_at: Some(started_at),
                 game_name: game_name.clone(),
                 header_image: header_image.clone(),
                 work_dir: Some(download_dir.to_string_lossy().to_string()),
@@ -411,6 +436,7 @@ pub async fn start_download(
             }
         }
 
+        pending.finish();
         let active_jobs_cleanup = active_jobs.clone();
         let job_id_cleanup = job_id_clone.clone();
         tokio::spawn(async move {
@@ -492,7 +518,7 @@ pub async fn cancel_download(
     app_data_dir: &Path,
     job_id: String,
 ) -> Result<(), String> {
-    cancel_inner(sink, state, app_data_dir, job_id, false).await
+    cancel_inner(sink, state, app_data_dir, job_id, CancelMode::Interactive).await
 }
 
 pub async fn cancel_before_exit(
@@ -501,7 +527,22 @@ pub async fn cancel_before_exit(
     app_data_dir: &Path,
     job_id: String,
 ) -> Result<(), String> {
-    cancel_inner(sink, state, app_data_dir, job_id, true).await
+    cancel_inner(sink, state, app_data_dir, job_id, CancelMode::BeforeExit).await
+}
+
+pub async fn interrupt_download(
+    sink: &Sink,
+    state: &AppState,
+    app_data_dir: &Path,
+    job_id: String,
+) -> Result<(), String> {
+    cancel_inner(sink, state, app_data_dir, job_id, CancelMode::Interrupted).await
+}
+
+enum CancelMode {
+    Interactive,
+    BeforeExit,
+    Interrupted,
 }
 
 async fn cancel_inner(
@@ -509,7 +550,7 @@ async fn cancel_inner(
     state: &AppState,
     app_data_dir: &Path,
     job_id: String,
-    wait_for_cleanup: bool,
+    mode: CancelMode,
 ) -> Result<(), String> {
     crate::dlog!("ipc", "cancel_download({}) entry", job_id);
     let (
@@ -566,7 +607,7 @@ async fn cancel_inner(
         .and_then(|p| p.get("updateDir"))
         .and_then(|v| v.as_str())
         .is_some_and(|d| !d.trim().is_empty());
-    let keep_files = is_update
+    let keep_files = matches!(mode, CancelMode::Interrupted) || is_update
         || crate::services::settings::load_settings(app_data_dir)
             .await
             .cancel_keep_files;
@@ -627,6 +668,8 @@ async fn cancel_inner(
         if let Some(job) = jobs.get_mut(&job_id) {
             job.history_written = false;
         }
+    } else {
+        history::recovery::cancelled(app_data_dir, &job_id);
     }
 
     if keep_files {
@@ -697,7 +740,7 @@ async fn cancel_inner(
             }
         }
     };
-    if wait_for_cleanup {
+    if matches!(mode, CancelMode::BeforeExit) {
         cleanup.await;
     } else {
         tokio::spawn(cleanup);

@@ -25,6 +25,7 @@ pub async fn download(dir: PathBuf, args: DownloadArgs) -> i32 {
             return 1;
         }
     };
+    smd_core::services::depot_select::unique_depots(&mut plan.depots, |d| &d.0);
     let meta_session = account_session.unwrap_or_else(|| core.steam_session.clone());
     if !args.json {
         let info = smd_core::services::steam_store_api::get_game_info(&core.http_client, &core.steam_cache, &plan.app_id)
@@ -112,6 +113,25 @@ pub async fn download(dir: PathBuf, args: DownloadArgs) -> i32 {
             }
         }
     }
+    for file in &args.keys {
+        let path = crate::ui::file_browser::expand_tilde(&file.to_string_lossy());
+        match smd_core::ops::files::read_key_file(&path.to_string_lossy()).await {
+            Ok(keys) => {
+                let found = fill_missing_keys(&mut plan.depots, &keys);
+                cli_emit("key_file_used", serde_json::json!({ "found": found, "where": "cli" })).await;
+                if !args.json {
+                    errln!("{}", tf("tui.cli.keyFileUsed", &[("found", &found)]));
+                }
+            }
+            Err(e) => {
+                errln!("{}", tf("tui.cli.error", &[("message", &crate::i18n::localize_error(&e))]));
+                return 1;
+            }
+        }
+    }
+    if let Some(keys) = &plan.key_vdf {
+        fill_missing_keys(&mut plan.depots, keys);
+    }
     let like_steam = args.like_steam || (settings.auto_select_depots && !args.all_depots);
     let selection = if !args.depots.is_empty() {
         "manual"
@@ -124,7 +144,7 @@ pub async fn download(dir: PathBuf, args: DownloadArgs) -> i32 {
     if wanted.is_empty() && args.update.is_none() && like_steam {
         let meta = match plan.app_id.parse::<u32>() {
             Ok(n) => tokio::select! {
-                r = smd_core::services::steam_pics::fetch_depots_with_names(meta_session.clone(), n) => r,
+                r = smd_core::services::depot_info::selection_metadata(meta_session.clone(), &dir, n) => r,
                 _ = stopped() => return 130,
             },
             Err(_) => Err("invalid app id".to_string()),
@@ -165,15 +185,21 @@ pub async fn download(dir: PathBuf, args: DownloadArgs) -> i32 {
                     if !args.json {
                         outln!("{}", auto_choice_line(&choice, candidates.len()));
                     }
-                    wanted = choice.selected.clone();
+                    if choice.selected.is_empty() {
+                        errln!("{}", tf("tui.cli.error", &[("message", &t("tui.cli.emptySelection"))]));
+                        return 1;
+                    }
+                    wanted = choice.selected;
+                } else if plan.depots.len() > 1 && !args.list {
+                    errln!("{}", t("tui.cli.autoSelectFailed"));
+                    return 1;
                 }
             }
-            Ok(_) => {}
-            Err(e) => {
-                if !args.json {
-                    errln!("{}", tf("tui.cli.autoSelectFailed", &[("message", &e)]));
-                }
+            _ if plan.depots.len() > 1 && !args.list => {
+                errln!("{}", t("tui.cli.autoSelectFailed"));
+                return 1;
             }
+            _ => {}
         }
     }
     let mut chosen: Vec<_> = plan
@@ -182,25 +208,6 @@ pub async fn download(dir: PathBuf, args: DownloadArgs) -> i32 {
         .filter(|(id, ..)| wanted.is_empty() || wanted.contains(id))
         .cloned()
         .collect();
-    for file in &args.keys {
-        let path = crate::ui::file_browser::expand_tilde(&file.to_string_lossy());
-        match smd_core::ops::files::read_key_file(&path.to_string_lossy()).await {
-            Ok(keys) => {
-                let found = fill_missing_keys(&mut chosen, &keys);
-                cli_emit("key_file_used", serde_json::json!({ "found": found, "where": "cli" })).await;
-                if !args.json {
-                    errln!("{}", tf("tui.cli.keyFileUsed", &[("found", &found)]));
-                }
-            }
-            Err(e) => {
-                errln!("{}", tf("tui.cli.error", &[("message", &crate::i18n::localize_error(&e))]));
-                return 1;
-            }
-        }
-    }
-    if let Some(keys) = &plan.key_vdf {
-        fill_missing_keys(&mut chosen, keys);
-    }
     let mut keyless: Vec<String> = chosen
         .iter()
         .filter(|(_, _, key, _)| key.as_deref().is_none_or(|k| k.trim().is_empty()))
@@ -491,7 +498,12 @@ pub async fn download(dir: PathBuf, args: DownloadArgs) -> i32 {
                 interrupted = STOP.get().copied();
                 printer.clear();
                 errln!("\n{}", t("tui.cli.interrupted"));
-                if let Err(error) = smd_core::ops::download::cancel_before_exit(&sink, &core, &dir, job.clone()).await {
+                let result = if interrupted == Some("terminate") {
+                    smd_core::ops::download::interrupt_download(&sink, &core, &dir, job.clone()).await
+                } else {
+                    smd_core::ops::download::cancel_before_exit(&sink, &core, &dir, job.clone()).await
+                };
+                if let Err(error) = result {
                     errln!("{}", tf("tui.cli.error", &[("message", &error)]));
                     cli_emit("download_abandoned", merged(&ctx, serde_json::json!({
                         "outcome":"abandoned", "via":interrupted, "fail_class":"cancel_failed"

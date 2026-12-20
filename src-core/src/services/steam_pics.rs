@@ -241,7 +241,7 @@ pub async fn fetch_depots_with_names(
 
         if !dlc_ids.is_empty() {
             let dlc_ids_vec: Vec<u32> = dlc_ids.iter().copied().collect();
-            let dlc_vdf = pics_product_info_vdf(&conn, &dlc_ids_vec).await?;
+            let dlc_vdf = pics_product_info_vdf(&conn, &dlc_ids_vec).await.unwrap_or_default();
             for depot in depots.iter_mut() {
                 if depot.name.is_some() {
                     continue;
@@ -366,7 +366,7 @@ pub async fn find_playtests(
     .await
 }
 
-fn classify_role(
+pub(super) fn classify_role(
     dlc_app_id: Option<u32>,
     oslist: &Option<String>,
     language: &Option<String>,

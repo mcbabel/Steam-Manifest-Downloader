@@ -376,6 +376,10 @@ account name, SteamID and token are never sent to the maintainer, never
 written into the settings, the history or a log, and signing out revokes the
 sign-in at Steam. Branch passwords are only sent to Steam and never stored.
 
+## Local download recovery
+
+SMD saves the download configuration in the local app data folder while a download runs. This includes the destination, selected depots, manifest references and any depot keys needed to resume. It excludes the ManifestHub API key and branch password. If the process stops unexpectedly, History can recover this record on the next launch. Recovery data stays on your device and works with telemetry disabled.
+
 ## Interface state
 
 A few values of the desktop interface (light or dark theme, your ManifestHub

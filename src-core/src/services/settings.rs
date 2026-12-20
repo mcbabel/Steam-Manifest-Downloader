@@ -60,7 +60,7 @@ pub struct Settings {
     pub steam_web_api_key: String,
     #[serde(default)]
     pub game_data_media: String,
-    #[serde(default)]
+    #[serde(default = "default_auto_select_depots")]
     pub auto_select_depots: bool,
     #[serde(default)]
     pub auto_start_download: bool,
@@ -123,6 +123,10 @@ fn default_dd_extra_args() -> Vec<String> {
     ]
 }
 
+fn default_auto_select_depots() -> bool {
+    true
+}
+
 fn default_auto_update() -> bool {
     true
 }
@@ -163,7 +167,7 @@ impl Default for Settings {
             ryuu_api_key: String::new(),
             steam_web_api_key: String::new(),
             game_data_media: String::new(),
-            auto_select_depots: false,
+            auto_select_depots: default_auto_select_depots(),
             auto_start_download: false,
             include_dlc: false,
             game_language: String::new(),
@@ -265,4 +269,19 @@ pub async fn save_settings(app_data_dir: &Path, settings: &Settings) -> Result<(
 
     crate::services::speed_limit::set_limit(speed_limit);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_selection_defaults_on_without_enabling_auto_start_or_overwriting_opt_out() {
+        for settings in [Settings::default(), serde_json::from_str("{}").unwrap()] {
+            assert!(settings.auto_select_depots);
+            assert!(!settings.auto_start_download && !settings.include_dlc);
+        }
+        let existing: Settings = serde_json::from_str(r#"{"auto_select_depots":false}"#).unwrap();
+        assert!(!existing.auto_select_depots);
+    }
 }

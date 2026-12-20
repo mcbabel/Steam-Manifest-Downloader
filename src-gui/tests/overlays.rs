@@ -777,3 +777,56 @@ async fn fractional_zoom_keeps_settings_aligned() {
         assert!(app.rects["btn-settings-save"].bottom() <= 700. / zoom);
     }
 }
+
+#[tokio::test]
+async fn steam_selection_uses_one_regional_edition_and_respects_later_manual_changes() {
+    use smd_core::services::depot_select;
+    use smd_gui::app::state::{Depot, ParsedData};
+    struct Depots;
+    impl Backend for Depots {
+        fn invoke(&self, name: &str, args: Value) -> BoxFuture<Reply> {
+            let value = match name {
+                "get_settings" => json!({}),
+                "fetch_depot_metadata_steam" => json!(["2054971", "2054972", "2054973", "2054974"]
+                    .map(|id| json!({"depotId":id, "role":"shared_content"}))),
+                "recommend_depots" => {
+                    let meta = serde_json::from_value::<Vec<_>>(args["depots"].clone()).unwrap();
+                    let ids = serde_json::from_value::<Vec<String>>(args["candidates"].clone()).unwrap();
+                    let prefs = depot_select::prefs_from_settings(&Default::default(), "de");
+                    json!(depot_select::recommend(&meta, &ids, &prefs))
+                }
+                _ => return Box::pin(std::future::pending()),
+            };
+            Box::pin(async move { Ok(value) })
+        }
+    }
+    let ctx = Context::default();
+    let mut app = app_with_backend(&ctx, Arc::new(Depots));
+    app.state.set_parsed(Some(ParsedData {
+        main_app_id: "2054970".into(),
+        depots: ["2054972","2054974","2054971","2054973","2054973"].map(|id| Depot {
+            depot_id: id.into(),
+            manifest_id: "123".into(),
+            depot_key: Some("ab".repeat(32)),
+            ..Default::default()
+        }).to_vec(),
+        ..Default::default()
+    }));
+    logic::select::show_selection_step(&mut app);
+    for _ in 0..15 {
+        tokio::task::yield_now().await;
+        frame(&ctx, &mut app, 900.0);
+    }
+    assert!(app.state.steam_mode);
+    assert_eq!(app.state.depot_order.len(), 4);
+    assert_eq!(app.state.selected_depots, ["2054971".into(), "2054973".into()].into());
+    assert_eq!(app.state.depot_skip_reasons["2054972"], "regional_variant");
+    assert_eq!(app.state.depot_skip_reasons["2054974"], "regional_variant");
+    logic::select::click(&mut app, "btn-auto-select");
+    logic::select::click(&mut app, "btn-deselect-all");
+    for _ in 0..4 {
+        tokio::task::yield_now().await;
+        frame(&ctx, &mut app, 900.0);
+    }
+    assert!(app.state.selected_depots.is_empty());
+}

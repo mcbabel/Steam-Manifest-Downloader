@@ -51,6 +51,7 @@ pub enum SkipReason {
     OtherPlatform,
     Arch32,
     OtherLanguage,
+    RegionalVariant,
     LowViolence,
     Dlc,
     OptionalDlc,
@@ -64,6 +65,7 @@ impl SkipReason {
             SkipReason::OtherPlatform => "other_platform",
             SkipReason::Arch32 => "arch32",
             SkipReason::OtherLanguage => "other_language",
+            SkipReason::RegionalVariant => "regional_variant",
             SkipReason::LowViolence => "low_violence",
             SkipReason::Dlc => "dlc",
             SkipReason::OptionalDlc => "optional_dlc",
@@ -194,11 +196,38 @@ fn language_of(meta: &DepotMetadata) -> Option<String> {
         .filter(|l| !l.is_empty())
 }
 
+pub fn unique_depots<T>(items: &mut Vec<T>, id: impl Fn(&T) -> &str) {
+    let mut seen = std::collections::HashSet::with_capacity(items.len());
+    items.retain(|d| seen.insert(id(d).to_owned()));
+}
+
+fn regional_alternatives(candidates: &[String]) -> Vec<&'static str> {
+    const INTERNATIONAL: [&str; 2] = ["2054971", "2054973"];
+    const JAPAN: [&str; 2] = ["2054972", "2054974"];
+    let has = |id: &str| candidates.iter().any(|candidate| candidate == id);
+    if INTERNATIONAL.iter().all(|id| has(id)) {
+        return JAPAN.to_vec();
+    }
+    if JAPAN.iter().all(|id| has(id)) {
+        return INTERNATIONAL.to_vec();
+    }
+    INTERNATIONAL.into_iter().zip(JAPAN)
+        .filter_map(|(intl, jp)| (has(intl) && has(jp)).then_some(jp))
+        .collect()
+}
+
 pub fn recommend(meta: &[DepotMetadata], candidates: &[String], prefs: &Prefs) -> Selection {
-    let find = |id: &str| meta.iter().find(|m| m.depot_id == id);
+    let index: std::collections::HashMap<_, _> = meta.iter().map(|m| (m.depot_id.as_str(), m)).collect();
+    let find = |id: &str| index.get(id).copied();
+    let alternatives = regional_alternatives(candidates);
+    let eligible = |m: &DepotMetadata| {
+        !m.shared_install && !m.low_violence
+            && (m.role != DepotRole::Dlc || (prefs.include_dlc && !m.optional_dlc))
+            && !alternatives.contains(&m.depot_id.as_str())
+    };
     let known: Vec<(&String, &DepotMetadata)> = candidates
         .iter()
-        .filter_map(|id| find(id).map(|m| (id, m)))
+        .filter_map(|id| find(id).filter(|m| eligible(m)).map(|m| (id, m)))
         .collect();
 
     let available: Vec<String> = PLATFORMS
@@ -251,17 +280,28 @@ pub fn recommend(meta: &[DepotMetadata], candidates: &[String], prefs: &Prefs) -
         .filter(|(_, m)| on_platform(m))
         .filter_map(|(_, m)| language_of(m))
         .collect();
+    let has_neutral = known.iter().any(|(_, m)| on_platform(m) && language_of(m).is_none());
     let language = if languages.contains(&prefs.language) {
         prefs.language.clone()
-    } else if languages.iter().any(|l| l == "english") || languages.is_empty() {
+    } else if languages.iter().any(|l| l == "english") {
         "english".to_string()
+    } else if has_neutral || languages.is_empty() {
+        prefs.language.clone()
     } else {
         languages[0].clone()
     };
 
     let mut selected = Vec::new();
     let mut skipped = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for id in candidates {
+        if !seen.insert(id) {
+            continue;
+        }
+        if alternatives.contains(&id.as_str()) {
+            skipped.push(Skipped { depot_id: id.clone(), reason: SkipReason::RegionalVariant });
+            continue;
+        }
         let Some(m) = find(id) else {
             selected.push(id.clone());
             continue;
@@ -292,23 +332,12 @@ pub fn recommend(meta: &[DepotMetadata], candidates: &[String], prefs: &Prefs) -
         }
     }
 
-    if selected.is_empty() && !candidates.is_empty() {
-        return Selection {
-            selected: candidates.to_vec(),
-            skipped: Vec::new(),
-            platform,
-            language,
-            known: false,
-            fallback,
-        };
-    }
-
     Selection {
         selected,
         skipped,
         platform,
         language,
-        known: !known.is_empty(),
+        known: candidates.iter().any(|id| find(id).is_some()),
         fallback,
     }
 }
@@ -319,10 +348,12 @@ pub fn recommend_keyed(
     has_key: impl Fn(&str) -> bool,
     prefs: &Prefs,
 ) -> Selection {
-    let redist = |id: &str| meta.iter().any(|m| m.depot_id == id && m.shared_install);
+    let redist: std::collections::HashSet<_> = meta.iter().filter(|m| m.shared_install).map(|m| m.depot_id.as_str()).collect();
+    let mut unique = candidates.to_vec();
+    unique_depots(&mut unique, String::as_str);
     let (keyed, keyless): (Vec<String>, Vec<String>) =
-        candidates.iter().cloned().partition(|id| has_key(id) || redist(id));
-    if keyed.is_empty() || keyless.is_empty() {
+        unique.into_iter().partition(|id| has_key(id) || redist.contains(id.as_str()));
+    if keyed.iter().all(|id| redist.contains(id.as_str())) || keyless.is_empty() {
         return recommend(meta, candidates, prefs);
     }
     let mut selection = recommend(meta, &keyed, prefs);
@@ -574,6 +605,45 @@ mod tests {
         let sel = recommend(&[], &ids(&["1", "2"]), &prefs("windows", "english"));
         assert_eq!(sel.selected, ids(&["1", "2"]));
         assert!(!sel.known);
+    }
+
+    #[test]
+    fn dragons_dogma_2_uses_the_international_pair_from_package_941848() {
+        let all = ids(&["2054974", "2054971", "2054973", "2054972", "2054971", "2054974"]);
+        let meta: Vec<_> = all.iter().map(|id| depot(id, DepotRole::SharedContent)).collect();
+        for language in ["german", "english", "japanese"] {
+            let choice = recommend_keyed(&meta, &all, |_| true, &prefs("linux", language));
+            assert_eq!(choice.selected, ids(&["2054971", "2054973"]));
+            assert_eq!(choice.skipped.len(), 2);
+            for id in ["2054972", "2054974"] {
+                assert_eq!(reason(&choice, id), Some(SkipReason::RegionalVariant));
+            }
+        }
+        let jp = ids(&["2054972", "2054974"]);
+        let wanted = prefs("windows", "english");
+        assert_eq!(recommend(&meta, &jp, &wanted).selected, jp);
+        let jp_only = recommend_keyed(&meta, &all, |id| id != "2054973", &wanted);
+        assert_eq!(jp_only.selected, ids(&["2054974", "2054972"]));
+    }
+
+    #[test]
+    fn unrelated_same_size_depots_are_kept_and_excluded_content_cannot_steer_the_base_game() {
+        let mut a = depot("11", DepotRole::SharedContent);
+        a.manifest_size = Some(1024);
+        let mut b = a.clone();
+        b.depot_id = "12".into();
+        let mut runtime = platform("99", "linux", Some("64"));
+        runtime.shared_install = true;
+        let mut dlc = platform("14", "linux", None);
+        dlc.role = DepotRole::Dlc;
+        let meta = vec![a, b, platform("13", "windows", Some("64")), dlc, runtime, language("15", "japanese")];
+        let mut wanted = prefs("linux", "german");
+        wanted.include_dlc = false;
+        let choice = recommend(&meta, &ids(&["11","12","12","13","14","99","15"]), &wanted);
+        assert_eq!(choice.selected, ids(&["11","12","13"]));
+        assert!(choice.fallback);
+        assert_eq!(reason(&choice, "15"), Some(SkipReason::OtherLanguage));
+        assert!(recommend(&meta, &ids(&["14","99"]), &wanted).selected.is_empty());
     }
 
     #[test]

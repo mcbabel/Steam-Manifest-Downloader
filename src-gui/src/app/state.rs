@@ -94,6 +94,7 @@ pub struct State {
     pub reported_denuvo: HashSet<String>,
     pub depot_order: Vec<String>,
     pub depot_auto_pending: bool,
+    pub depot_selection_revision: u64,
     pub depot_selection_touched: bool,
     pub depot_pics_list: Option<Vec<Value>>,
     pub depot_skip_reasons: HashMap<String, String>,
@@ -202,7 +203,10 @@ impl State {
         self.parked.remove(&token.id).and_then(|value| value.downcast::<T>().ok()).map(|value| *value)
     }
 
-    pub fn set_parsed(&mut self, data: Option<ParsedData>) {
+    pub fn set_parsed(&mut self, mut data: Option<ParsedData>) {
+        if let Some(data) = &mut data {
+            smd_core::services::depot_select::unique_depots(&mut data.depots, |d| &d.depot_id);
+        }
         self.parsed_serial += 1;
         self.parsed_data = data;
     }

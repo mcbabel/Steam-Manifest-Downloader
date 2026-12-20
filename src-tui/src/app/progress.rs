@@ -41,7 +41,7 @@ fn u(v: &Value, k: &str) -> Option<u64> {
 }
 
 fn format_eta(secs: f64) -> String {
-    if !secs.is_finite() || !(0.0..=86400.0).contains(&secs) {
+    if !secs.is_finite() || secs < 0.0 {
         return t("tui.progress.calculating");
     }
     let secs = secs as u64;
@@ -443,7 +443,7 @@ impl App {
         let net_bps = (n1 - n0) as f64 / secs;
         let dec_bps = d1.saturating_sub(d0) as f64 / secs;
         let remaining = total.saturating_sub(done) as f64;
-        let eta = if dec_bps > 0.0 {
+        let eta = if total > 0 && dec_bps > 0.0 {
             remaining / dec_bps
         } else {
             f64::INFINITY

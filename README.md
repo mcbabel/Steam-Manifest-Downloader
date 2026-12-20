@@ -53,7 +53,8 @@ Upload `.lua` / `.st` files or depot key exports (`.json`, `.csv`), or search by
 | ⚡ | **Built-in Rust download engine** — anonymous login, manifests and chunks straight from Steam's CDN, no .NET needed |
 | 📊 | **Real-time progress** with per-depot speed + ETA, also on the taskbar and in the window title |
 | 📣 | **Notes and links online** — a signed file from smd.mcbabel.de brings current notes and links, plus a notice when you are offline; can be switched off |
-| 🧭 | **Like Steam mode** (optional) — picks the base game depots for your system and language, puts them into one game folder like Steam, and adds DLC on request, marked as owned for gbe_fork |
+| 🧭 | **Like Steam mode** (on by default for new profiles) — picks the base game depots for your system and language, puts them into one game folder like Steam, and adds DLC on request, marked as owned for gbe_fork |
+| 💾 | **Interrupted downloads** — after an unexpected shutdown, open History to resume a native download. Existing files are reused. |
 | 📋 | **Download queue** — line up several games, kept across restarts, run one after another |
 | 🔄 | **Update downloaded games** — from the history, only changed files are downloaded and files removed from the game are deleted; an *Update available* badge shows when Steam has a newer version |
 | 🩺 | **Check & repair** — compares every file of a downloaded game and fetches only what is damaged or missing |
@@ -315,7 +316,7 @@ smd logout                          # sign out and revoke the sign-in
 | `-o` / `SMD_OUTPUT_DIR` | Download folder (defaults to the one from the settings) |
 | `--data-dir` / `SMD_DATA_DIR` | Settings, history and caches. Defaults to the desktop app's directory, so both share their state |
 | `--mh-key` / `SMD_MANIFESTHUB_KEY` | ManifestHub API key (fallback source and custom manifests) |
-| `--depots` | Only these depots (comma separated). Without it, every depot in the file is downloaded, each into its own subfolder |
+| `--depots` | Pick these depot IDs explicitly (comma separated). Use this to override automatic selection |
 | `--like-steam` | Work like Steam: pick the depots Steam would install for the base game (platform, 64-bit, language) and put them into one game folder. Also on when "Like Steam" is enabled in the settings |
 | `--all-depots` | Every depot into separate subfolders, even when "Like Steam" is enabled in the settings |
 | `--dlc` | With `--like-steam`: also download the DLC in the file. The emulator step later marks them as owned for gbe_fork |
@@ -366,8 +367,7 @@ docker run --rm \
   `/games` must be writable for that UID (`sudo chown 1000:1000 games`), or run
   with `--user "$(id -u):$(id -g)"` and mount host folders for both `/data` and
   `/games`.
-- `docker stop` and Ctrl+C cancel the download cleanly (exit code `130`), the
-  same way as the cancel button in the UI.
+- `docker stop` preserves partial files for resuming. Ctrl+C follows the cancellation setting. Both exit with code `130`.
 - Pass a ManifestHub key with `-e SMD_MANIFESTHUB_KEY=...`.
 - Anonymous usage statistics are off in the container. Help out with
   `-e SMD_TELEMETRY=on`, or switch them on once with `smd telemetry on`, which

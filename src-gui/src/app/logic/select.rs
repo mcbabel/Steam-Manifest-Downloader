@@ -27,6 +27,7 @@ pub const MH_APIKEY_STORAGE_KEY: &str = "manifestHubApiKey";
 pub fn load_settings_and_defaults(app: &mut App) {
     app.tasks.call("get_settings", Value::Null, |app, settings: Result<Value, String>| {
         let Ok(settings) = settings else { return };
+        app.state.steam_mode = settings["auto_select_depots"].as_bool() != Some(false);
         app.state.default_download_dir = str_of(&settings, "download_location");
         app.state.notification_sound_enabled = settings["notification_sound"].as_bool() != Some(false);
         let dir = app.state.default_download_dir.clone();
@@ -201,7 +202,7 @@ fn maybe_auto_select_depots(app: &mut App, depots: Vec<Value>, settings: Value) 
     }
     let pending = app.state.depot_auto_pending;
     app.state.depot_auto_pending = false;
-    app.state.steam_mode = settings["auto_select_depots"].as_bool().unwrap_or(false);
+    app.state.steam_mode = settings["auto_select_depots"].as_bool().unwrap_or(true);
     sync_steam_buttons(app);
     if !pending || !app.state.steam_mode || app.state.depot_selection_touched || depots.is_empty() {
         return;
@@ -228,9 +229,10 @@ pub fn apply_recommended_depots(app: &mut App, depots: Vec<Value>, then: impl Fn
         "includeDlc": app.state.depot_include_dlc,
     });
     let total = data.depots.len();
+    let revision = app.state.depot_selection_revision;
     app.tasks.call("recommend_depots", args, move |app, selection: Result<Value, String>| {
         let selection = match selection {
-            Ok(selection) if selection["selected"].is_array() && app.state.parsed_serial == serial => selection,
+            Ok(selection) if selection["selected"].is_array() && app.state.parsed_serial == serial && app.state.depot_selection_revision == revision => selection,
             _ => return then(app, None),
         };
         let id_of = |v: &Value| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string());
@@ -508,6 +510,7 @@ pub fn cancel_auto_start(app: &mut App) {
 }
 
 pub fn mark_depot_selection_touched(app: &mut App) {
+    app.state.depot_selection_revision += 1;
     app.state.depot_selection_touched = true;
     app.state.depot_auto_pending = false;
     cancel_auto_start(app);

@@ -422,7 +422,6 @@ fn resume_entry(app: &mut App, entry: Value, mode: &'static str) {
         };
         match result {
             Ok(result) => {
-                tasks.invoke_raw("remove_history_entry", json!({ "entryId": entry["id"] })).await.ok();
                 tasks.post(move |app| {
                     if app.state.progress_listening && app.state.job_id.is_none() {
                         app.state.job_id = opt_str(&result, "jobId");

@@ -352,11 +352,6 @@ impl App {
             })),
         );
         self.begin_download(config, ids, true);
-        let dir = self.data_dir.clone();
-        let id = entry.id.clone();
-        tokio::spawn(async move {
-            let _ = smd_core::services::history::remove_entry(&dir, &id).await;
-        });
         if self.wiz.result_dir.is_none() {
             self.wiz.result_dir = Some(entry.download_dir);
         }

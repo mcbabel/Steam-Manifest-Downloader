@@ -568,9 +568,10 @@ impl App {
     }
 
     pub(super) fn show_selection_step(&mut self) {
-        let Some(parsed) = &self.wiz.parsed else {
+        let Some(parsed) = &mut self.wiz.parsed else {
             return;
         };
+        smd_core::services::depot_select::unique_depots(&mut parsed.depots, |d| &d.depot_id);
         let from_account = self.wiz.source_type.as_deref() == Some("account");
         let app_id = parsed.main_app_id.clone();
         self.wiz.selected.clear();
@@ -630,13 +631,11 @@ impl App {
             })
         });
         let core = self.core.clone();
+        let dir = self.data_dir.clone();
         self.spawn(async move {
             let r = match app_id.parse::<u32>() {
                 Ok(n) => {
-                    smd_core::services::steam_pics::fetch_depots_with_names(
-                        core.steam_session.clone(),
-                        n,
-                    )
+                    smd_core::services::depot_info::selection_metadata(core.steam_session.clone(), &dir, n)
                     .await
                 }
                 Err(_) => Err("invalid app id".into()),

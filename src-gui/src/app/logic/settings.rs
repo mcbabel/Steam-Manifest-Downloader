@@ -98,7 +98,7 @@ fn populate(app: &mut App, settings: &Value) {
     app.ui.set_checked("native-downloader-toggle", flag("use_native_downloader"));
     apply_engine_lock(app);
     app.ui.set_checked("cancel-keep-files-toggle", flag("cancel_keep_files"));
-    app.ui.set_checked("auto-select-depots-toggle", flag("auto_select_depots"));
+    app.ui.set_checked("auto-select-depots-toggle", not_false("auto_select_depots"));
     app.ui.set_checked("auto-start-download-toggle", flag("auto_start_download"));
     app.ui.set_checked("latest-manifests-toggle", flag("latest_manifests"));
     set_folder_style(app, &str_of(settings, "folder_style"));
@@ -257,6 +257,23 @@ pub fn save_settings(app: &mut App) {
                     app.state.pending_sources = None;
                     sources::refresh_sources_ui(app);
                     app.state.notification_sound_enabled = sound;
+                    app.state.steam_mode = current["auto_select_depots"].as_bool() != Some(false);
+                    super::select::sync_steam_buttons(app);
+                    if !app.state.steam_mode || current["auto_start_download"] != true {
+                        super::select::cancel_auto_start(app);
+                    }
+                    if keys.iter().any(|key| matches!(key.as_str(), "auto_select_depots" | "target_platform" | "game_language" | "include_dlc")) {
+                        app.state.depot_selection_revision += 1;
+                        app.state.depot_include_dlc = None;
+                        if !app.state.steam_mode {
+                            app.ui.hide("auto-select-note");
+                            app.state.depot_skip_reasons.clear();
+                        } else if app.state.current_step == 2 && !app.state.depot_selection_touched {
+                            if let Some(list) = app.state.depot_pics_list.clone() {
+                                super::select::apply_recommended_depots(app, list, |_, _| {});
+                            }
+                        }
+                    }
                     download_control::check_dot_net(app);
                     shortcuts::check_steam_library_support(app, |_| {});
                     Some(app.state.settings.language.clone()).filter(|code| !code.is_empty() && code != app.i18n.code())

@@ -487,7 +487,7 @@ impl App {
             tokio::select! {
                 ev = events.next() => match ev {
                     Some(Ok(ev)) => self.on_event(ev),
-                    Some(Err(_)) | None => self.quit = true,
+                    Some(Err(_)) | None => break,
                 },
                 msg = rx.recv() => {
                     if let Some(m) = msg {
@@ -526,7 +526,11 @@ impl App {
         self.telemetry_events.take();
         if self.download_active() {
             if let Some(job) = self.wiz.job_id.clone() {
-                let _ = smd_core::ops::download::cancel_before_exit(&self.sink, &self.core, &self.data_dir, job).await;
+                if self.quit {
+                    let _ = smd_core::ops::download::cancel_before_exit(&self.sink, &self.core, &self.data_dir, job).await;
+                } else {
+                    let _ = smd_core::ops::download::interrupt_download(&self.sink, &self.core, &self.data_dir, job).await;
+                }
             }
         }
         if let Some(worker) = self.telemetry_worker.take() {

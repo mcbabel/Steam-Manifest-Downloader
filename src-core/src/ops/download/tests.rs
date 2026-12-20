@@ -231,7 +231,7 @@ async fn terminal_exit_waits_for_requested_cleanup_and_preserves_updates() {
     let root = tempfile::tempdir().unwrap();
     let state = AppState::new();
     let sink: Sink = Arc::new(NullSink);
-    for (name, update, keep) in [("new", false, false), ("update", true, false), ("kept", false, true)] {
+    for (name, update, keep) in [("new", false, false), ("update", true, false), ("kept", false, true), ("interrupt", false, false)] {
         let path = root.path().join("games").join(name);
         std::fs::create_dir_all(&path).unwrap();
         std::fs::write(path.join("partial"), b"fixture").unwrap();
@@ -253,7 +253,14 @@ async fn terminal_exit_waits_for_requested_cleanup_and_preserves_updates() {
             #[cfg(target_os = "windows")]
             job_object: None,
         });
-        cancel_before_exit(&sink, &state, root.path(), name.to_string()).await.unwrap();
-        assert_eq!(path.join("partial").exists(), update || keep);
+        if name == "interrupt" {
+            interrupt_download(&sink, &state, root.path(), name.to_string()).await.unwrap();
+            let entries = history::load_history(root.path()).await.entries;
+            assert_eq!(entries[0].status, "cancelled_resumable");
+            assert!(entries[0].resume_payload.is_some());
+        } else {
+            cancel_before_exit(&sink, &state, root.path(), name.to_string()).await.unwrap();
+        }
+        assert_eq!(path.join("partial").exists(), update || keep || name == "interrupt");
     }
 }

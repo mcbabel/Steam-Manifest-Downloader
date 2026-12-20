@@ -10,6 +10,14 @@ const CACHE_TTL_SECONDS: i64 = 7 * 24 * 60 * 60;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DepotInfo {
     pub depot_id: String,
+    #[serde(default)]
+    pub dlc_app_id: Option<u32>,
+    #[serde(default)]
+    pub shared_install: bool,
+    #[serde(default)]
+    pub optional_dlc: bool,
+    #[serde(default)]
+    pub low_violence: bool,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub oslist: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -26,6 +34,8 @@ pub struct DepotInfo {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct CacheFile {
+    #[serde(default)]
+    selection_metadata: bool,
     fetched_at: i64,
     depots: Vec<DepotInfo>,
 }
@@ -61,6 +71,49 @@ pub async fn fetch_depot_info(
     fetch_depot_info_inner(client, app_data_dir, app_id, false).await
 }
 
+impl From<DepotInfo> for super::steam_pics::DepotMetadata {
+    fn from(info: DepotInfo) -> Self {
+        let role = if info.shared_install {
+            super::steam_pics::DepotRole::Redistributable
+        } else {
+            super::steam_pics::classify_role(info.dlc_app_id, &info.oslist, &info.language)
+        };
+        Self {
+            depot_id: info.depot_id,
+            name: None,
+            dlc_app_id: info.dlc_app_id,
+            oslist: info.oslist,
+            osarch: info.osarch,
+            language: info.language,
+            manifest_gid: info.manifest_gid,
+            manifest_size: info.size_bytes,
+            role,
+            low_violence: info.low_violence,
+            optional_dlc: info.optional_dlc,
+            shared_install: info.shared_install,
+        }
+    }
+}
+
+pub async fn selection_metadata(
+    session: std::sync::Arc<super::steam_session::SteamSession>,
+    app_data_dir: &Path,
+    app_id: u32,
+) -> Result<Vec<super::steam_pics::DepotMetadata>, String> {
+    let result = super::steam_pics::fetch_depots_with_names(session, app_id).await;
+    if result.as_ref().is_ok_and(|list| !list.is_empty()) {
+        return result;
+    }
+    let id = app_id.to_string();
+    if let Some(cache) = read_cache(&cache_path(app_data_dir, &id)).await {
+        let age = Utc::now().timestamp() - cache.fetched_at;
+        if cache.selection_metadata && (0..CACHE_TTL_SECONDS).contains(&age) && !cache.depots.is_empty() {
+            return Ok(cache.depots.into_iter().map(Into::into).collect());
+        }
+    }
+    result
+}
+
 pub async fn fetch_depot_info_fresh(
     client: &Client,
     app_data_dir: &Path,
@@ -79,7 +132,7 @@ async fn fetch_depot_info_inner(
     if !bypass_cache {
         if let Some(cached) = read_cache(&cache_file).await {
             let age = Utc::now().timestamp() - cached.fetched_at;
-            if age >= 0 && age < CACHE_TTL_SECONDS {
+            if cached.selection_metadata && age >= 0 && age < CACHE_TTL_SECONDS {
                 return Ok(cached.depots);
             }
         }
@@ -88,6 +141,7 @@ async fn fetch_depot_info_inner(
     let url = format!("{}{}", STEAMCMD_API, app_id);
     let depots = fetch_depots(client, &url, app_id, bypass_cache).await?;
     let cache = CacheFile {
+        selection_metadata: true,
         fetched_at: Utc::now().timestamp(),
         depots: depots.clone(),
     };
@@ -163,7 +217,13 @@ fn parse_depots(json: &serde_json::Value, app_id: &str) -> Option<Vec<DepotInfo>
             .map(String::from)
             .or_else(|| gid.as_u64().map(|n| n.to_string()))
             .filter(|id| crate::services::steam_manifest::valid_id(id));
+        let enabled = |value: &serde_json::Value| value == "1" || value == 1 || value == true;
         depots.push(DepotInfo {
+            dlc_app_id: value["dlcappid"].as_str().and_then(|v| v.parse().ok())
+                .or_else(|| value["dlcappid"].as_u64().and_then(|v| v.try_into().ok())),
+            shared_install: enabled(&value["sharedinstall"]) || value.get("depotfromapp").is_some(),
+            optional_dlc: enabled(&config["optionaldlc"]),
+            low_violence: enabled(&config["lowviolence"]),
             depot_id: key.clone(),
             oslist: config["oslist"].as_str().map(String::from),
             osarch: config["osarch"].as_str().map(String::from),
@@ -185,6 +245,23 @@ fn parse_depots(json: &serde_json::Value, app_id: &str) -> Option<Vec<DepotInfo>
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn fallback_metadata_separates_regional_variants_shared_installers_and_dlc() {
+        use super::super::depot_select::{recommend, prefs_from_settings};
+        let response = json!({"data":{"2054970":{"depots":{
+            "2054971":{}, "2054972":{}, "2054973":{}, "2054974":{},
+            "228988":{"sharedinstall":"1", "depotfromapp":"228980","config":{"oslist":"windows"}},
+            "2593290":{"dlcappid":"2593290"}
+        }}}});
+        let metadata: Vec<crate::services::steam_pics::DepotMetadata> = parse_depots(&response, "2054970").unwrap()
+            .into_iter().map(Into::into).collect();
+        let candidates: Vec<_> = metadata.iter().map(|m| m.depot_id.clone()).collect();
+        let prefs = prefs_from_settings(&Default::default(), "de");
+        let mut chosen = recommend(&metadata, &candidates, &prefs).selected;
+        chosen.sort();
+        assert_eq!(chosen, ["2054971", "2054973"]);
+    }
 
     #[test]
     fn steamcmd_preserves_u64_ids_and_ignores_invalid_public_builds() {

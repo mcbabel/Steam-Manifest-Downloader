@@ -473,6 +473,17 @@ impl App {
                         app.wiz.download_dir.set(s.download_location.clone());
                     }
                     app.settings = s.clone();
+                    if !s.auto_select_depots || !s.auto_start_download {
+                        app.wiz.auto_start_at = None;
+                    }
+                    if !s.auto_select_depots {
+                        app.wiz.depot_choice = None;
+                    } else if !app.wiz.depot_touched && app.wiz.step == super::action::Step::Select
+                        && changed.iter().any(|key| matches!(key.as_str(), "auto_select_depots" | "target_platform" | "game_language" | "include_dlc"))
+                    {
+                        app.wiz.depot_include_dlc = None;
+                        app.apply_auto_selection(true);
+                    }
                     let mh = app.prefs.mh_api_key.clone();
                     app.set.load(&s, &mh);
                     app.set.status = Some((Tone::Success, t("tui.settings.saved")));

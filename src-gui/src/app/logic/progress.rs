@@ -393,14 +393,14 @@ fn update_speed_and_eta_bytes(app: &mut App, completed: f64, total: f64, network
     let network_rate = network_delta / seconds;
     let unpacked_rate = (newest.1 - oldest.1) / seconds;
     let remaining = (total - completed).max(0.0);
-    let eta = if unpacked_rate > 0.0 { remaining / unpacked_rate } else { f64::INFINITY };
+    let eta = if total > 0.0 && unpacked_rate > 0.0 { remaining / unpacked_rate } else { f64::INFINITY };
     if tracker.last_display.is_some_and(|at| now.duration_since(at).as_millis() < ETA_DISPLAY_INTERVAL_MS) {
         return;
     }
     tracker.last_display = Some(now);
     let mbps = network_rate / (1024.0 * 1024.0);
     let speed = if mbps >= 1.0 { format!("↓ {mbps:.1} MB/s") } else { format!("↓ {:.0} KB/s", network_rate / 1024.0) };
-    show_speed(app, speed, format_eta(eta));
+    show_speed(app, speed, format_eta(&app.i18n, eta));
 }
 
 pub fn update_depot_download_progress(app: &mut App, percent: f64) {
@@ -444,22 +444,23 @@ fn update_speed_and_eta(app: &mut App, percent: f64) {
     } else {
         format!("↓ {rate:.2}%/s")
     };
-    show_speed(app, speed, format_eta(eta));
+    show_speed(app, speed, format_eta(&app.i18n, eta));
 }
 
-fn format_eta(seconds: f64) -> String {
-    if !seconds.is_finite() || !(0.0..=86400.0).contains(&seconds) {
-        return "calculating...".to_string();
+fn format_eta(i18n: &I18n, seconds: f64) -> String {
+    if !seconds.is_finite() || seconds < 0.0 {
+        return i18n.t("progress.calculating").to_string();
     }
     let total = seconds as u64;
     let (h, m, s) = (total / 3600, (total % 3600) / 60, total % 60);
-    if h > 0 {
-        format!("~{h}h {m}m remaining")
+    let time = if h > 0 {
+        format!("{h}h {m}m")
     } else if m > 0 {
-        format!("~{m}m {s}s remaining")
+        format!("{m}m {s}s")
     } else {
-        format!("~{s}s remaining")
-    }
+        format!("{s}s")
+    };
+    tr!(i18n, "progress.remaining", time = time)
 }
 
 fn format_elapsed(seconds: f64) -> String {
@@ -975,9 +976,13 @@ mod tests {
         assert_eq!(leading_percent("100%"), Some(100.0));
         assert_eq!(leading_percent("1234% x"), None);
         assert_eq!(leading_percent("abc 5%"), None);
-        assert_eq!(format_eta(59.0), "~59s remaining");
-        assert_eq!(format_eta(3725.0), "~1h 2m remaining");
-        assert_eq!(format_eta(f64::INFINITY), "calculating...");
+        let en = I18n::new("en");
+        let de = I18n::new("de");
+        assert_eq!(format_eta(&en, 59.0), "~59s remaining");
+        assert_eq!(format_eta(&en, 3725.0), "~1h 2m remaining");
+        assert_eq!(format_eta(&de, 90000.0), "noch ~25h 0m");
+        assert_eq!(format_eta(&de, 7380.0), "noch ~2h 3m");
+        assert_eq!(format_eta(&de, f64::INFINITY), "wird berechnet…");
         assert_eq!(format_elapsed(65.0), "1m 5s");
         assert_eq!(new_entry_id().len(), 36);
     }

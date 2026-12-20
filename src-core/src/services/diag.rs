@@ -248,6 +248,7 @@ pub fn classify_pipeline_error(text: &str) -> (Stage, &'static str) {
         ("No manifest sources configured", Stage::SourceProbe, NO_SOURCES),
         ("Sign in with your Steam account first", Stage::Login, UNAUTHORIZED),
         ("Your Steam sign-in has expired", Stage::Login, UNAUTHORIZED),
+        ("Could not save download recovery data", Stage::Disk, IO),
         ("Cannot create download directory", Stage::Disk, IO),
         ("Folder to update not found", Stage::Disk, NOT_FOUND),
         ("Invalid folder to update", Stage::Disk, IO),
