@@ -16,6 +16,10 @@ on:
       - '.github/actions/**'
       - '.github/workflows/docker.yml'
       - 'packaging/windows-standalone/**'
+      - 'packaging/macos/**'
+      - 'packaging/windows-installer/**'
+      - '.github/workflows/build-windows.yml'
+      - 'tools/check-rust-lines.py'
       - 'packaging/version.sh'
       - 'docs/remote/**'
       - '.gitattributes'
@@ -36,6 +40,10 @@ on:
       - '.github/actions/**'
       - '.github/workflows/docker.yml'
       - 'packaging/windows-standalone/**'
+      - 'packaging/macos/**'
+      - 'packaging/windows-installer/**'
+      - '.github/workflows/build-windows.yml'
+      - 'tools/check-rust-lines.py'
       - 'packaging/version.sh'
       - 'docs/remote/**'
       - '.gitattributes'
@@ -83,6 +91,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+
+      - name: Check Rust file lengths
+        run: python tools/check-rust-lines.py
 
       - name: Run tests
         run: cargo test --workspace --locked
@@ -217,7 +228,7 @@ jobs:
 
   release:
     needs: [check, build-windows, build-windows-standalone, build-linux, build-tui-linux, build-tui-windows, build-macos]
-    if: github.event_name == 'push' && needs.check.outputs.in-main == 'false'
+    if: github.event_name == 'push' && needs.check.outputs.in-main == 'false' && !contains(github.event.head_commit.message, '[skip dev release]')
     runs-on: ubuntu-latest
     concurrency:
       group: dev-release
@@ -301,7 +312,7 @@ jobs:
   docker:
     name: Docker image (dev)
     needs: [check, release]
-    if: github.event_name == 'push' && needs.check.outputs.in-main == 'false'
+    if: github.event_name == 'push' && needs.check.outputs.in-main == 'false' && !contains(github.event.head_commit.message, '[skip dev release]')
     permissions:
       contents: read
       packages: write

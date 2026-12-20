@@ -48,6 +48,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
+      - name: Check Rust file lengths
+        run: python tools/check-rust-lines.py
+
       - name: Run tests
         run: cargo test --workspace --locked
 
