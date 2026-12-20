@@ -1,6 +1,6 @@
 [package]
 name = "smd-core"
-version = "2.0.1"
+version = "2.0.2"
 edition = "2021"
 license = "GPL-2.0-or-later"
 description = "Frontend-agnostic download pipeline and services shared by the GUI and the TUI"

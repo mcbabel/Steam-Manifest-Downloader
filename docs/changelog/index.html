@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Steam Manifest Downloader changelog, 1.0.0 to 2.0.1</title>
-<meta name="description" content="Steam Manifest Downloader 2.0.1 release notes and version history from 1.0.0, including fixes, new features and upgrade information.">
+<title>Steam Manifest Downloader changelog, 1.0.0 to 2.0.2</title>
+<meta name="description" content="Steam Manifest Downloader 2.0.2 release notes and version history from 1.0.0, including fixes, new features and upgrade information.">
 <meta name="theme-color" content="#06060A">
 <link rel="canonical" href="https://smd.mcbabel.de/changelog/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Steam Manifest Downloader">
 <meta property="og:locale" content="en_US">
 <meta property="og:title" content="Changelog, Steam Manifest Downloader">
-<meta property="og:description" content="Steam Manifest Downloader 2.0.1 release notes and version history from 1.0.0, including fixes, new features and upgrade information.">
+<meta property="og:description" content="Steam Manifest Downloader 2.0.2 release notes and version history from 1.0.0, including fixes, new features and upgrade information.">
 <meta property="og:url" content="https://smd.mcbabel.de/changelog/">
 <meta property="og:image" content="https://smd.mcbabel.de/og.png">
 <meta property="og:image:width" content="1200">
@@ -19,7 +19,7 @@
 <meta property="og:image:alt" content="Steam Manifest Downloader: download Steam depots from a .lua or .st manifest file or an App ID">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Changelog, Steam Manifest Downloader">
-<meta name="twitter:description" content="Steam Manifest Downloader release notes from 1.0.0 through 2.0.1.">
+<meta name="twitter:description" content="Steam Manifest Downloader release notes from 1.0.0 through 2.0.2.">
 <meta name="twitter:image" content="https://smd.mcbabel.de/og.png">
 <link rel="icon" href="../icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="../apple-touch-icon.png">
@@ -126,17 +126,18 @@
     </div>
 
     <div class="wrap">
-      <p class="kicker hero__kicker"><span class="kicker__idx">00</span> Version history, 1.0.0 to 2.0.1</p>
+      <p class="kicker hero__kicker"><span class="kicker__idx">00</span> Version history, 1.0.0 to 2.0.2</p>
 
       <h1 id="h-log" class="display">
         <span class="ln ln-1">Changelog</span>
-        <span class="ln ln-2"><span class="stroke">[ 11 Versions ]</span></span>
+        <span class="ln ln-2"><span class="stroke">[ 12 Versions ]</span></span>
         <span class="ln ln-3">every change, newest first</span>
       </h1>
 
-      <p class="lead hero__deck">Version 2.0.1 fixes file drops from Dolphin on Wayland and gives long labels more room in small windows. You can also retry a Steam library entry without recreating your Windows shortcuts.</p>
+      <p class="lead hero__deck">Version 2.0.2 adds MP3 support for overlay sounds and new ways to launch the terminal app. It also checks your download folder before starting and helps you find the depot that needs a manifest ID.</p>
 
       <nav class="hero__cta" aria-label="Jump to a version">
+        <a class="btn btn--ghost btn--sm" href="#v202">2.0.2</a>
         <a class="btn btn--ghost btn--sm" href="#v201">2.0.1</a>
         <a class="btn btn--ghost btn--sm" href="#v200">2.0.0</a>
         <a class="btn btn--ghost btn--sm" href="#v150">1.5.0</a>
@@ -153,11 +154,11 @@
       <dl class="facts frame">
         <div class="fact">
           <dt>Latest notes</dt>
-          <dd>2.0.1</dd>
+          <dd>2.0.2</dd>
         </div>
         <div class="fact">
           <dt>Versions listed</dt>
-          <dd>11</dd>
+          <dd>12</dd>
         </div>
         <div class="fact">
           <dt>First release</dt>
@@ -179,9 +180,74 @@
         <span class="chip">newest first</span>
       </div>
       <h2 id="h-rel" class="display-2">Version history</h2>
-      <p class="lead">See the <a href="https://github.com/MCbabel/Steam-Manifest-Downloader/releases/tag/v2.0.1">2.0.1 release on GitHub</a> for downloads and upgrade instructions.</p>
+      <p class="lead">For downloads and upgrade instructions, see the <a href="https://github.com/MCbabel/Steam-Manifest-Downloader/releases/latest">latest stable release on GitHub</a>.</p>
 
       <div class="relist">
+
+        <article class="rel frame" id="v202">
+          <div class="rel__head">
+            <h3 class="rel__ver">v2.0.2</h3>
+            <p class="rel__date">Unreleased</p>
+          </div>
+          <ul class="log">
+            <li>
+              <span class="tag tag--add">Added</span>
+              <p class="log__d">Use an MP3 or WAV file for achievement and invitation sounds in the experimental overlay. SMD converts MP3s locally to 16-bit PCM WAV. The original file stays untouched.</p>
+            </li>
+            <li>
+              <span class="tag tag--add">Added</span>
+              <p class="log__d">Select <strong>Terminal (smd)</strong> in Windows Setup to add a Start menu shortcut and the <code>smd</code> command to your user PATH. The component is optional.</p>
+            </li>
+            <li>
+              <span class="tag tag--add">Added</span>
+              <p class="log__d">Launch the AUR terminal package from your application menu with <strong>Steam Manifest Downloader – Terminal</strong>.</p>
+            </li>
+            <li>
+              <span class="tag tag--add">Added</span>
+              <p class="log__d">On macOS, extract the terminal archive and double-click <code>SMD Terminal.command</code>. Keep it next to <code>smd</code>.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">Before a download starts, SMD checks whether it can write to the game folder. It explains permission problems, read-only drives, full disks, storage quotas and unreachable locations.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">Search offers different actions when an App ID has no results, a source denies access or a request times out. Retry a search without retyping the ID.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">When a manifest ID is missing or invalid, SMD filters the depot list to help you correct the affected entry. Your selection stays intact.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">Key file imports distinguish empty files, malformed JSON and entries without a valid depot key. JSON errors include the line and column.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">Optional diagnostics distinguish cancelled downloads from sessions closed during a download. They also report update check errors and sound import outcomes without file names or audio.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">An invalid relative download path now prompts you to enter a full path. SMD no longer falls back to the default folder in that case.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">The terminal now reports a failed update check instead of saying the installed version is current.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">The terminal waits for the requested file cleanup when you interrupt a download. Files kept for resuming and existing games being updated are preserved.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">Key files with a UTF-8 byte order mark now import correctly.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">The terminal keeps the result of a sound import visible after refreshing the profile. A failed conversion leaves the previous sound in place.</p>
+            </li>
+          </ul>
+        </article>
 
         <article class="rel frame" id="v201">
           <div class="rel__head">
