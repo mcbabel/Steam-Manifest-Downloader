@@ -479,6 +479,7 @@ pub struct EmuExtras {
     pub mods: Vec<smd_core::services::emu_extras::ModEntry>,
     pub zip_path: TextInput,
     pub asset_path: TextInput,
+    pub sound_busy: bool,
     pub broadcasts: TextInput,
     pub mod_id: TextInput,
     pub mod_path: TextInput,

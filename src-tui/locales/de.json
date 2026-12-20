@@ -138,7 +138,7 @@
         "backup": "In diese Datei sichern",
         "restore": "Aus dieser Datei wiederherstellen",
         "filePath": "Datei",
-        "fileHint": "Gib den Pfad eines Bildes (PNG, JPG), einer Schrift (TTF, OTF) oder eines Tons (WAV) an und nutze die Datei für eine der Zeilen darunter.",
+        "fileHint": "Gib den Pfad eines Bildes (PNG, JPG), einer Schrift (TTF, OTF) oder eines Tons (WAV, MP3) an und nutze die Datei für eine der Zeilen darunter.",
         "fileNeeded": "Gib zuerst den Pfad der Datei an.",
         "useFile": "Datei verwenden",
         "modPath": "Ordner oder Datei der Mod",

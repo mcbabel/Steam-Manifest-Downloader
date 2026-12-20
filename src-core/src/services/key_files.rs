@@ -65,8 +65,8 @@ fn json_depot(d: &serde_json::Value) -> Option<KeyDepot> {
 }
 
 fn parse_json(text_in: &str) -> Result<KeyFile, String> {
-    let root: serde_json::Value =
-        serde_json::from_str(text_in).map_err(|e| format!("Invalid key file (JSON): {}", e))?;
+    let root: serde_json::Value = serde_json::from_str(text_in)
+        .map_err(|e| format!("Invalid key file (JSON) at line {}, column {}.", e.line(), e.column()))?;
     let mut out = KeyFile::default();
     if let Some(apps) = field(&root, &["apps"]).and_then(|a| a.as_array()) {
         for app in apps {
@@ -198,6 +198,10 @@ fn parse_vdf(text_in: &str) -> Result<KeyFile, String> {
 }
 
 pub fn parse(text_in: &str, ext: &str) -> Result<KeyFile, String> {
+    let text_in = text_in.trim_start_matches('\u{feff}');
+    if text_in.trim().is_empty() {
+        return Err("The key file is empty. Check that the export contains depot IDs and keys.".into());
+    }
     let file = match ext.to_ascii_lowercase().as_str() {
         "json" => parse_json(text_in)?,
         "csv" => parse_csv(text_in)?,
@@ -206,7 +210,7 @@ pub fn parse(text_in: &str, ext: &str) -> Result<KeyFile, String> {
         other => return Err(format!("Unsupported key file: .{}", other)),
     };
     if file.keys.is_empty() {
-        return Err("The key file contains no depot keys".into());
+        return Err("No valid depot keys found. Each entry needs a numeric depot ID and a 64-character hexadecimal key.".into());
     }
     Ok(file)
 }
@@ -283,6 +287,16 @@ mod tests {
         let file = parse(&json, "json").unwrap();
         assert!(to_parse_result(&file, None).is_err());
         assert_eq!(to_parse_result(&file, Some(2)).unwrap().depots[0].depot_id, 21);
+    }
+
+    #[test]
+    fn distinguishes_empty_and_malformed_exports_and_reads_a_utf8_bom() {
+        let csv = format!("\u{feff}depotid;key\n101;{KEY}");
+        assert_eq!(parse(&csv, "csv").unwrap().keys[&101], KEY);
+        assert!(parse("\u{feff} \n", "txt").unwrap_err().contains("empty"));
+        assert!(parse("101;abc", "txt").unwrap_err().contains("64-character"));
+        let error = parse("{\"secret\":}", "json").unwrap_err();
+        assert!(error.contains("line 1") && !error.contains("secret"));
     }
 
     #[test]

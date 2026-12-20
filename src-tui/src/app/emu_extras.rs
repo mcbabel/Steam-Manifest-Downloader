@@ -192,6 +192,9 @@ impl App {
 
     fn asset_change(&mut self, kind: &'static str, set: bool) {
         let Some(e) = self.emu.as_mut() else { return };
+        if e.extras.sound_busy {
+            return;
+        }
         let targets = e.extra_targets();
         if targets.is_empty() {
             return;
@@ -206,9 +209,34 @@ impl App {
             ("avatar", false) => extras::remove_avatar(&targets),
             ("font", true) => extras::set_font(&targets, &src),
             ("font", false) => extras::remove_font(&targets),
-            (k, true) => extras::set_sound(&targets, k, &src),
+            (_, true) => {
+                e.extras.sound_busy = true;
+                self.extra_status(Tone::Busy, t("emulator.saves.working"));
+                let source = src.clone();
+                self.spawn(async move {
+                    let result = tokio::task::spawn_blocking(move || {
+                        let result = extras::set_sound(&targets, kind, &src);
+                        (targets, result)
+                    }).await;
+                    apply(move |app| {
+                        let (targets, result) = result.unwrap_or_else(|err| (Vec::new(), Err(err.to_string())));
+                        let props = extras::sound_import_props(kind, &source, result.as_ref().err().map(String::as_str));
+                        app.emit("emu_profile", Some(props));
+                        let Some(e) = app.emu.as_mut() else { return };
+                        e.extras.sound_busy = false;
+                        if e.section == EXTRA_PROFILE && (targets.is_empty() || e.extra_targets() == targets) {
+                            app.asset_status(true, result);
+                        }
+                    })
+                });
+                return;
+            }
             (k, false) => extras::remove_sound(&targets, k),
         };
+        self.asset_done(kind, set, r);
+    }
+
+    fn asset_done(&mut self, kind: &str, set: bool, r: Result<(), String>) {
         if kind == "avatar" {
             if let Some(e) = self.emu.as_mut() {
                 if r.is_ok() {
@@ -226,16 +254,16 @@ impl App {
             props["source"] = serde_json::json!("file");
         }
         self.emit("emu_profile", Some(props));
+        self.asset_status(set, r);
+    }
+
+    fn asset_status(&mut self, set: bool, r: Result<(), String>) {
+        self.load_extra_section(EXTRA_PROFILE);
         match r {
-            Ok(()) => self.extra_status(Tone::Success, if set { t("emulator.profile.saved") } else { String::new() }),
+            Ok(()) if set => self.extra_status(Tone::Success, t("emulator.profile.saved")),
+            Ok(()) => {}
             Err(err) => self.extra_status(Tone::Error, localize_error(&err)),
         }
-        if let Some(e) = self.emu.as_mut() {
-            if e.extras.status.as_ref().is_some_and(|(_, m)| m.is_empty()) {
-                e.extras.status = None;
-            }
-        }
-        self.load_extra_section(EXTRA_PROFILE);
     }
 
     fn broadcasts_save(&mut self) {
@@ -365,5 +393,47 @@ impl App {
             Err(err) => self.extra_status(Tone::Error, localize_error(&err)),
         }
         self.load_extra_section(EXTRA_MODS);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smd_core::services::emulator::{Platform, ScannedFile};
+
+    #[tokio::test]
+    async fn sound_import_runs_in_background_and_keeps_the_result_visible() {
+        let root = std::env::temp_dir().join(format!("smd-sound-{}", uuid::Uuid::new_v4()));
+        let (mut app, mut rx) = App::new(root.clone()).await;
+        app.telemetry = None;
+        let mut emu = EmuState::new(root.display().to_string(), "480".into());
+        emu.edit_mode = true;
+        emu.section = EXTRA_PROFILE;
+        emu.edit_targets.push(ScannedFile {
+            path: root.join("steam_api.dll").display().to_string(),
+            platform: Platform::Windows,
+            arch: "x86".into(),
+            is_patched: true,
+            loader: None,
+        });
+        let file = root.join("sound.mp3");
+        emu.extras.asset_path.set(file.display().to_string());
+        app.emu = Some(emu);
+        let tone = include_bytes!("../../../src-core/tests/fixtures/audio/tone.mp3");
+        for (bytes, expected) in [(tone.as_slice(), Tone::Success), (b"bad".as_slice(), Tone::Error)] {
+            std::fs::write(&file, bytes).unwrap();
+            app.dispatch_emu_extras(&Action::EmuAssetSet("friend"));
+            assert!(app.emu.as_ref().unwrap().extras.sound_busy);
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                while app.emu.as_ref().unwrap().extras.sound_busy {
+                    app.on_msg(rx.recv().await.unwrap());
+                }
+            }).await.unwrap();
+            let status = app.emu.as_ref().unwrap().extras.status.as_ref().unwrap();
+            assert_eq!(status.0, expected);
+            assert!(!status.1.is_empty());
+            assert!(root.join("steam_settings/sounds/overlay_friend_notification.wav").exists());
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -352,6 +352,15 @@ mod tests {
     }
 
     #[test]
+    fn folder_errors_have_distinct_localized_reasons() {
+        let text = "Download folder is not writable. Check the write permissions for your account.";
+        assert_eq!(error_key(text).as_deref(), Some("backend.downloadFolderNotWritable"));
+        assert!(localize_depth("de", text, 0).contains("Schreibrechte"));
+        let error = "Download folder write check failed. The system reported OS error 999";
+        assert!(localize_depth("de", error, 0).ends_with("OS error 999"));
+    }
+
+    #[test]
     fn backend_templates_keep_their_placeholders() {
         let t = tables();
         let en = t.gui["en"]["backend"].as_object().unwrap();

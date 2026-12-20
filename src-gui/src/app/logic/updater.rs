@@ -18,13 +18,14 @@ pub fn check_for_updates(app: &mut App) {
         if !tasks.invoke::<bool>("get_auto_update_enabled", Value::Null).await.unwrap_or(false) {
             return;
         }
-        let Ok(result) = tasks.invoke::<Value>("check_for_updates", Value::Null).await else { return };
+        let result = smd_core::ops::updater::check_result(tasks.invoke::<Value>("check_for_updates", Value::Null).await);
         tasks.post(move |app| {
             let error = opt_str(&result, "error");
             let available = result["available"].as_bool().unwrap_or(false);
-            app.emit_event("update_checked", json!({ "available": available, "failed": error.is_some() }));
+            app.emit_event("update_checked", smd_core::ops::updater::check_event(&result));
             if let Some(error) = &error {
                 telemetry::report_error(app, "update_check", Some(error), None);
+                return;
             }
             if !available || app.store.get(SKIPPED_VERSION_KEY).as_deref() == result["version"].as_str() {
                 return;

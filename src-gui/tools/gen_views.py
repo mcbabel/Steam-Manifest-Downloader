@@ -697,7 +697,9 @@ def main():
             group = 'step_upload'
         elif name.startswith('view_settings'):
             group = 'settings'
-        elif name.endswith('_modal') or name in ('view_language_picker',):
+        elif name in ('view_telemetry_modal', 'view_behavior_modal', 'view_bug_report_modal', 'view_language_picker', 'view_welcome_modal'):
+            group = 'preferences'
+        elif name.endswith('_modal'):
             group = 'modals'
         groups.setdefault(group, []).append(name)
     header = 'use crate::app::App;\nuse crate::dom::{el, Dom};\nuse crate::icons;\nuse crate::style::selector::{CHECKED, HAS_CHECKED};\n\n'

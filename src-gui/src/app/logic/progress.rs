@@ -734,10 +734,6 @@ fn advice_action(action: &str) -> Option<Action> {
             select::go_back_to_select(app);
             select::start_download(app);
         }),
-        "back" => ui::action(|app| {
-            select::go_back_to_select(app);
-            app.ui.request_focus("download-dir");
-        }),
         _ => return None,
     })
 }
@@ -956,6 +952,7 @@ mod tests {
 
     #[test]
     fn download_advice_has_translations_and_recovery_actions() {
+        assert!(advice_action("back").is_none());
         for lang in ["en", "de"] {
             let i18n = I18n::new(lang);
             assert!(i18n.has("select.selectedMissingKeys"));

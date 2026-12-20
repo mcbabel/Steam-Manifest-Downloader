@@ -270,7 +270,7 @@ fn asset_filters(kind: &str) -> Vec<FileFilter> {
     let (name, extensions): (&str, &[&str]) = match kind {
         "avatar" => ("PNG / JPG", &["png", "jpg", "jpeg"]),
         "font" => ("TrueType / OpenType", &["ttf", "otf", "ttc"]),
-        _ => ("WAV", &["wav"]),
+        _ => ("WAV / MP3", &["wav", "mp3"]),
     };
     vec![FileFilter { name: name.to_string(), extensions: extensions.iter().map(|e| e.to_string()).collect() }]
 }
@@ -343,7 +343,20 @@ fn fill_emu_system_fonts(app: &mut App) {
 }
 
 fn profile_done(app: &mut App, asset: &str, action: &str, source: Option<&str>, result: Result<Value, String>) {
-    let ok = result.is_ok();
+    if result.is_ok() || action == "set" {
+        let props = if matches!(asset, "friend" | "achievement") && action == "set" {
+            smd_core::services::emu_extras::sound_import_props(
+                asset, std::path::Path::new(source.unwrap_or_default()), result.as_ref().err().map(String::as_str)
+            )
+        } else {
+            let mut props = json!({ "asset": asset, "action": action, "ok": result.is_ok() });
+            if asset == "font" && matches!(source, Some("system" | "file")) {
+                props["source"] = json!(source);
+            }
+            props
+        };
+        app.emit_event("emu_profile", props);
+    }
     match result {
         Ok(_) => {
             let set = action == "set";
@@ -352,13 +365,6 @@ fn profile_done(app: &mut App, asset: &str, action: &str, source: Option<&str>, 
         Err(error) => {
             set_status(app, "emu-profile-status", "error", move |i18n| i18n.localize_error(&error));
         }
-    }
-    if ok || action == "set" {
-        let mut props = json!({ "asset": asset, "action": action, "ok": ok });
-        if let Some(source) = source {
-            props["source"] = json!(source);
-        }
-        app.emit_event("emu_profile", props);
     }
     refresh_emu_profile(app);
 }
@@ -380,7 +386,12 @@ fn pick_emu_asset(app: &mut App, kind: String) {
     let platform = app.platform.clone();
     let tasks = app.tasks.clone();
     app.tasks.spawn(async move {
-        let Some(src) = platform.pick_file(None, asset_filters(&kind)).await else { return };
+        let Some(src) = platform.pick_file(None, asset_filters(&kind)).await else {
+            if matches!(kind.as_str(), "friend" | "achievement") {
+                tasks.post(move |app| app.emit_event("emu_profile", json!({ "asset": kind, "action": "picker_closed" })));
+            }
+            return;
+        };
         let src = src.to_string_lossy().to_string();
         let result = match kind.as_str() {
             "avatar" => tasks.invoke::<Value>("emu_set_avatar", json!({ "targets": targets, "src": src })).await,
@@ -391,7 +402,12 @@ fn pick_emu_asset(app: &mut App, kind: String) {
             if result.is_ok() && kind == "avatar" {
                 app.ui.set_checked("emu-set-enable_account_avatar", true);
             }
-            profile_done(app, &kind, "set", None, result);
+            let source = match kind.as_str() {
+                "font" => Some("file"),
+                "achievement" | "friend" => Some(src.as_str()),
+                _ => None,
+            };
+            profile_done(app, &kind, "set", source, result);
         });
     });
 }
@@ -819,4 +835,20 @@ pub fn fill(app: &mut App, id: &'static str, dom: &mut Dom<'_>) -> bool {
         app.click(&action);
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_sound_pickers_offer_mp3_and_wav() {
+        for kind in ["achievement", "friend"] {
+            let filters = asset_filters(kind);
+            assert_eq!(filters[0].extensions, ["wav", "mp3"]);
+        }
+        let de = I18n::new("de");
+        let message = "Could not decode the MP3. Choose a valid MP3 or WAV file.";
+        assert_ne!(de.localize_error(message), message);
+    }
 }

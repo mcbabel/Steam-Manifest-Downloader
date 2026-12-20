@@ -147,6 +147,7 @@ pub fn fill_next_steps(app: &mut App, container: &str, dom: &mut Dom<'_>) -> boo
         });
     }
     if let Some(action) = clicked {
+        super::journey::click(app, container);
         action(app);
     }
     true

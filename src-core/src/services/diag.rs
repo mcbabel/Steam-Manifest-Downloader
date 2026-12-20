@@ -133,7 +133,7 @@ pub fn advice(stage: &str, class: &str) -> Advice {
             a("manifest_missing", &["review_selection", "sources"])
         }
         (_, RATE_LIMITED) => a("rate_limited", &["retry"]),
-        ("disk", _) => a("disk", &["back"]),
+        ("disk", _) => a("disk", &[]),
         (_, c) if NETWORK_CLASSES.contains(&c) => a("network", &["retry", "proxy"]),
         _ => a("unknown", &["report_bug"]),
     }
@@ -146,6 +146,9 @@ pub fn advice_for_diag(diag: &serde_json::Value) -> Option<Advice> {
     }
     let stage = diag.get("fail_stage").and_then(|v| v.as_str()).unwrap_or("unknown");
     let class = diag.get("fail_class").and_then(|v| v.as_str()).unwrap_or(UNKNOWN);
+    if stage == "disk" && class == "folder_access" {
+        return None;
+    }
     Some(advice(stage, class))
 }
 
@@ -202,6 +205,9 @@ fn rate_limited(text: &str) -> bool {
 }
 
 pub fn classify_pipeline_error(text: &str) -> (Stage, &'static str) {
+    if text.starts_with("Download folder ") {
+        return (Stage::Disk, "folder_access");
+    }
     let lower = text.to_ascii_lowercase();
     if lower.starts_with("invalid manifest id") || lower.starts_with("missing manifest id") {
         return (Stage::Preparation, INVALID_MANIFEST);

@@ -105,24 +105,26 @@ fn emit_search_outcome(app: &mut App, repo_count: usize, probe: Option<&str>) {
 fn show_search_no_results(app: &mut App, app_id: u64, issue: SearchIssue) {
     let title = Text::new(&app.i18n, move |i18n| tr!(i18n, issue.title, appId = app_id));
     let text = Text::new(&app.i18n, move |i18n| tr!(i18n, issue.detail));
-    let actions = vec![
-        (
-            Text::new(&app.i18n, |i18n| tr!(i18n, "search.manageSources")),
-            ui::action(move |app| {
-                app.emit_event("advice_action", json!({ "advice": issue.advice, "action": "sources" }));
-                settings::open_settings(app, Some("sources"));
-            }),
-        ),
-        (
-            Text::new(&app.i18n, |i18n| tr!(i18n, "search.useUpload")),
-            ui::action(move |app| {
-                app.emit_event("advice_action", json!({ "advice": issue.advice, "action": "upload" }));
-                steps::switch_tab(app, "upload");
-            }),
-        ),
-    ];
+    let actions = issue.actions().iter().map(|&(action, label)| {
+        let label = Text::new(&app.i18n, move |i18n| tr!(i18n, label));
+        let run = ui::action(move |app| {
+            app.emit_event("advice_action", json!({ "advice": issue.advice, "action": action }));
+            match action {
+                "retry" => perform_search(app),
+                "edit" => {
+                    app.ui.request_focus("search-appid-input");
+                    app.ui.scroll_into_view("search-appid-input");
+                }
+                "sources" => settings::open_settings(app, Some("sources")),
+                "upload" => steps::switch_tab(app, "upload"),
+                _ => {}
+            }
+        });
+        (label, run)
+    }).collect();
     ui::render_next_steps(app, "search-next-steps", title, text, false, actions);
     app.ui.show("search-next-steps");
+    app.ui.scroll_into_view("search-next-steps");
     app.emit_event("advice_shown", json!({ "advice": issue.advice }));
 }
 

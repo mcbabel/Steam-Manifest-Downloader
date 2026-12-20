@@ -1,6 +1,7 @@
 #![allow(clippy::all)]
 
 mod modals;
+mod preferences;
 mod settings;
 mod shell;
 mod step_emulator;

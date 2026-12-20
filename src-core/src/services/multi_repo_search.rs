@@ -35,11 +35,23 @@ pub struct SearchIssue {
 }
 
 impl SearchIssue {
+    pub fn actions(self) -> &'static [(&'static str, &'static str)] {
+        const SOURCES: (&str, &str) = ("sources", "search.manageSources");
+        const UPLOAD: (&str, &str) = ("upload", "search.useUpload");
+        const RETRY: (&str, &str) = ("retry", "advice.actions.retry");
+        match self.advice {
+            "search_no_results" => &[("edit", "search.checkId"), SOURCES, UPLOAD],
+            "search_access_denied" | "no_sources" => &[SOURCES, RETRY, UPLOAD],
+            _ => &[RETRY, SOURCES, UPLOAD],
+        }
+    }
+
     pub fn from_probe(probe: Option<&str>) -> Self {
         let (title, detail, advice) = match probe {
             Some("missing") => ("search.noResultsTitle", "search.noResultsText", "search_no_results"),
             Some("no_sources") => ("advice.no_sources.title", "advice.no_sources.text", "no_sources"),
             Some("unreachable:rate_limited") => ("advice.rate_limited.title", "advice.rate_limited.text", "rate_limited"),
+            Some("unreachable:timeout") => ("search.timeoutTitle", "search.timeoutText", "search_timeout"),
             Some("unreachable:unauthorized") => ("search.accessDeniedTitle", "search.accessDeniedText", "search_access_denied"),
             _ => ("search.incompleteTitle", "search.incompleteText", "search_incomplete"),
         };
@@ -241,6 +253,20 @@ mod tests {
         assert_eq!(SearchIssue::from_probe(Some("missing")).advice, "search_no_results");
         for probe in [None, Some("unreachable:unknown"), Some("no_sources"), Some("unreachable:unauthorized")] {
             assert_ne!(SearchIssue::from_probe(probe).advice, "search_no_results");
+        }
+    }
+
+    #[test]
+    fn search_recovery_depends_on_the_probe_result() {
+        for (probe, action) in [
+            ("missing", "edit"),
+            ("unreachable:timeout", "retry"),
+            ("unreachable:unauthorized", "sources"),
+            ("no_sources", "sources"),
+        ] {
+            let issue = SearchIssue::from_probe(Some(probe));
+            assert_eq!(issue.actions()[0].0, action);
+            assert!(issue.actions().iter().any(|(name, _)| *name == "upload"));
         }
     }
 

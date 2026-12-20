@@ -1,3 +1,7 @@
+mod delivery;
+#[cfg(test)]
+use delivery::{cap_queue, parse_queue};
+
 use dryoc::dryocbox::{DryocBox, PublicKey};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -54,6 +58,7 @@ impl Event {
 pub struct Telemetry {
     inner: Arc<Mutex<Inner>>,
     http: reqwest::Client,
+    delivery: Arc<Mutex<()>>,
     app_data_dir: PathBuf,
 }
 
@@ -98,6 +103,10 @@ fn downloads_running(app_data_dir: &Path) -> bool {
 struct QueuedBatch {
     session_id: String,
     app_version: String,
+    #[serde(default)]
+    frontend: Option<String>,
+    #[serde(default)]
+    channel: Option<String>,
     events: Vec<Event>,
 }
 
@@ -124,8 +133,13 @@ impl Telemetry {
         };
         Self {
             inner: Arc::new(Mutex::new(inner)),
+            delivery: Arc::new(Mutex::new(())),
             http: crate::services::net::builder()
-                .timeout(Duration::from_secs(10))
+                .timeout(if matches!(frontend, "tui" | "cli") {
+                    Duration::from_millis(1200)
+                } else {
+                    Duration::from_secs(10)
+                })
                 .build()
                 .unwrap_or_else(|_| reqwest::Client::new()),
             app_data_dir,
@@ -220,9 +234,8 @@ impl Telemetry {
         inner.buffer.push(event);
         inner.buffer.extend(extra);
         if inner.buffer.len() >= BUFFER_FLUSH_AT {
-            let drained: Vec<Event> = inner.buffer.drain(..).collect();
             drop(inner);
-            self.send_batch(drained).await;
+            self.flush().await;
         }
     }
 
@@ -237,6 +250,7 @@ impl Telemetry {
     }
 
     pub async fn flush(&self) {
+        let _guard = self.delivery.lock().await;
         if !self.is_enabled().await {
             return;
         }
@@ -244,8 +258,8 @@ impl Telemetry {
             let mut inner = self.inner.lock().await;
             inner.buffer.drain(..).collect()
         };
-        if !drained.is_empty() {
-            self.send_batch(drained).await;
+        if !drained.is_empty() && !self.send_batch(drained).await {
+            return;
         }
         self.retry_queue().await;
     }
@@ -254,159 +268,6 @@ impl Telemetry {
         consented(&settings_service::load_settings(&self.app_data_dir).await)
     }
 
-    async fn build_payload(
-        &self,
-        events: &[Event],
-        replay: Option<(&str, &str)>,
-    ) -> serde_json::Value {
-        let install_id = ensure_installation_id(&self.app_data_dir).await;
-        let inner = self.inner.lock().await;
-        let (session_id, app_version) = replay.unwrap_or((&inner.session_id, &inner.app_version));
-        let mut payload = serde_json::json!({
-            "schema_version": SCHEMA_VERSION,
-            "installation_id": install_id,
-            "session_id": session_id,
-            "app_version": app_version,
-            "channel": inner.channel,
-            "frontend": inner.frontend,
-            "package": package_kind(),
-            "locale": inner.locale,
-            "os": std::env::consts::OS,
-            "arch": std::env::consts::ARCH,
-            "events": events,
-        });
-        if replay.is_some() {
-            payload["replay"] = serde_json::json!(true);
-        }
-        payload
-    }
-
-    async fn send_batch(&self, events: Vec<Event>) {
-        let payload = self.build_payload(&events, None).await;
-
-        if self.send_payload(&payload).await.is_err() {
-            let (session_id, app_version) = {
-                let inner = self.inner.lock().await;
-                (inner.session_id.clone(), inner.app_version.clone())
-            };
-            let _ = self
-                .queue_payload(QueuedBatch {
-                    session_id,
-                    app_version,
-                    events,
-                })
-                .await;
-        }
-    }
-
-    async fn send_payload(&self, payload: &serde_json::Value) -> Result<(), ()> {
-        let body = serde_json::to_vec(payload).map_err(|_| ())?;
-        let pubkey = PublicKey::from(SERVER_PUBLIC_KEY);
-        let sealed = DryocBox::seal_to_vecbox(&body, &pubkey).map_err(|_| ())?;
-        let ciphertext = sealed.to_vec();
-
-        let resp = self
-            .http
-            .post(ENDPOINT_URL)
-            .header("Content-Type", "application/octet-stream")
-            .body(ciphertext)
-            .send()
-            .await
-            .map_err(|_| ())?;
-        if !resp.status().is_success() {
-            return Err(());
-        }
-        Ok(())
-    }
-
-    fn queue_path(&self) -> PathBuf {
-        self.app_data_dir.join(QUEUE_FILE)
-    }
-
-    async fn read_queue(&self) -> Vec<QueuedBatch> {
-        let Ok(bytes) = fs::read(self.queue_path()).await else {
-            return Vec::new();
-        };
-        parse_queue(&bytes)
-    }
-
-    async fn write_queue(&self, batches: &[QueuedBatch]) -> Result<(), ()> {
-        let path = self.queue_path();
-        if batches.iter().all(|b| b.events.is_empty()) {
-            let _ = fs::remove_file(&path).await;
-            return Ok(());
-        }
-        let serialized = serde_json::to_vec(batches).map_err(|_| ())?;
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent).await;
-        }
-        fs::write(&path, serialized).await.map_err(|_| ())
-    }
-
-    async fn queue_payload(&self, batch: QueuedBatch) -> Result<(), ()> {
-        let mut queued = self.read_queue().await;
-        match queued
-            .iter_mut()
-            .find(|b| b.session_id == batch.session_id && b.app_version == batch.app_version)
-        {
-            Some(existing) => existing.events.extend(batch.events),
-            None => queued.push(batch),
-        }
-        cap_queue(&mut queued, QUEUE_CAP);
-        self.write_queue(&queued).await
-    }
-
-    async fn retry_queue(&self) {
-        let mut queued = self.read_queue().await;
-        if queued.is_empty() {
-            return;
-        }
-        while let Some(batch) = queued.first_mut() {
-            while !batch.events.is_empty() {
-                let take = batch.events.len().min(REPLAY_BATCH);
-                let chunk: Vec<Event> = batch.events[..take].to_vec();
-                let payload = self
-                    .build_payload(&chunk, Some((&batch.session_id, &batch.app_version)))
-                    .await;
-                if self.send_payload(&payload).await.is_err() {
-                    let _ = self.write_queue(&queued).await;
-                    return;
-                }
-                batch.events.drain(..take);
-            }
-            queued.remove(0);
-        }
-        let _ = self.write_queue(&queued).await;
-    }
-}
-
-fn parse_queue(bytes: &[u8]) -> Vec<QueuedBatch> {
-    if let Ok(batches) = serde_json::from_slice::<Vec<QueuedBatch>>(bytes) {
-        return batches;
-    }
-    match serde_json::from_slice::<Vec<Event>>(bytes) {
-        Ok(events) if !events.is_empty() => vec![QueuedBatch {
-            session_id: String::new(),
-            app_version: String::new(),
-            events,
-        }],
-        _ => Vec::new(),
-    }
-}
-
-fn cap_queue(batches: &mut Vec<QueuedBatch>, cap: usize) {
-    let mut total: usize = batches.iter().map(|b| b.events.len()).sum();
-    while total > cap {
-        let Some(first) = batches.first_mut() else {
-            break;
-        };
-        let drop = first.events.len().min(total - cap);
-        first.events.drain(..drop);
-        total -= drop;
-        if first.events.is_empty() {
-            batches.remove(0);
-        }
-    }
 }
 
 const ALLOWED_EVENT_KINDS: &[&str] = &[
@@ -965,164 +826,4 @@ pub fn diagnostic_id(installation_id: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn keeps_only_known_screen_fields() {
-        let mut props = serde_json::json!({
-            "screen": "select",
-            "next": "depot-1234",
-            "dwell_s": 999999,
-            "clicks": { "select.btnDownload": 2, "Spielname mit Leerzeichen": 1 },
-            "dead": { "depot-221-name": 3 },
-            "text": "should go",
-        });
-        if let serde_json::Value::Object(map) = &mut props {
-            sanitize_screen(map);
-        }
-        assert_eq!(props["screen"], "select");
-        assert_eq!(props["next"], "depot-n");
-        assert_eq!(props["dwell_s"], 86_400);
-        assert_eq!(props["clicks"], serde_json::json!({ "select.btnDownload": 2 }));
-        assert_eq!(props["dead"], serde_json::json!({ "depot-n-name": 3 }));
-        assert!(props.get("text").is_none());
-    }
-
-    #[test]
-    fn crash_messages_lose_paths_quotes_and_numbers() {
-        let msg = sanitize_message(
-            "called `Result::unwrap()` on an `Err` value: Os { code: 2, message: \"No such file\" } at C:\\Users\\bob\\x.txt\nsecond line",
-        );
-        assert!(!msg.contains("bob"));
-        assert!(!msg.contains("No such file"));
-        assert!(!msg.contains("second"));
-        assert!(msg.contains("code: N,"));
-    }
-
-    #[test]
-    fn crash_locations_keep_only_the_project_path() {
-        assert_eq!(
-            sanitize_location("/home/bob/build/src-core/src/ops/download.rs:812"),
-            "src-core/src/ops/download.rs:812"
-        );
-        assert_eq!(sanitize_location("D:\\a\\smd\\smd\\src-gui\\src\\app\\logic\\select.rs:40:9"), "src-gui/src/app/logic/select.rs:40");
-        assert_eq!(
-            sanitize_location("C:\\Users\\bob\\.cargo\\registry\\src\\index.crates.io-6f17d22bba15001f\\tokio-1.40.0\\src\\rt.rs:55"),
-            "tokio-1.40.0/src/rt.rs:55"
-        );
-        assert_eq!(
-            sanitize_location("/rustc/1a2b3c4d/library/core/src/option.rs:1234:5"),
-            "option.rs:1234"
-        );
-    }
-
-    #[test]
-    fn error_keys_are_plain_labels() {
-        let props = sanitize_props(
-            "error_shown",
-            serde_json::json!({ "key": "backend.noSources", "area": "C:/Users/bob" }),
-        );
-        assert_eq!(props["key"], "backend.noSources");
-        assert_eq!(props["area"], "unmatched");
-    }
-
-    #[test]
-    fn language_switches_only_carry_language_codes() {
-        assert!(is_safe_kind("language_switched"));
-        let props = sanitize_props("language_switched", serde_json::json!({ "from": "de", "to": "C:/Users/bob" }));
-        assert_eq!(props["from"], "de");
-        assert_eq!(props["to"], "unmatched");
-    }
-
-    #[test]
-    fn old_queues_are_still_read_and_the_cap_drops_the_oldest() {
-        let legacy = serde_json::to_vec(&vec![Event::new("app_start"), Event::new("search_performed")]).unwrap();
-        let mut batches = parse_queue(&legacy);
-        assert_eq!(batches.len(), 1);
-        assert_eq!(batches[0].events.len(), 2);
-        batches.push(QueuedBatch {
-            session_id: "b".into(),
-            app_version: "1".into(),
-            events: vec![Event::new("download_started")],
-        });
-        cap_queue(&mut batches, 2);
-        assert_eq!(batches.iter().map(|b| b.events.len()).sum::<usize>(), 2);
-        assert_eq!(batches[0].events[0].kind, "search_performed");
-    }
-
-    #[test]
-    fn only_abandoned_markers_are_consumed_and_invalid_job_ids_stay_local() {
-        let dir = std::env::temp_dir().join(format!("smd-marker-{}", Uuid::new_v4()));
-        let live = ActiveDownload::start(&dir, "live", serde_json::json!({"step":"keys"}));
-        let mut abandoned = ActiveDownload::start(&dir, "abandoned", serde_json::json!({
-            "step":"download", "job":"0123456789abcdef", "path":"private-dir",
-        }));
-        drop(abandoned.file.take());
-        drop(abandoned);
-        let mut old = ActiveDownload::start(&dir, "old", serde_json::json!({"step":"keys","job":"private-dir"}));
-        drop(old.file.take());
-        drop(old);
-        let mut found = take_interrupted(&dir);
-        found.sort_by_key(|event| event["step"].as_str().unwrap().to_string());
-        assert_eq!(found, vec![
-            serde_json::json!({"step":"download","job":"0123456789abcdef"}),
-            serde_json::json!({"step":"keys"}),
-        ]);
-        assert!(marker_path(&dir, "live").exists());
-        assert!(take_interrupted(&dir).is_empty());
-        drop(live);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn interrupted_downloads_are_reported_once() {
-        let dir = std::env::temp_dir().join(format!("smd-tel-active-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let mut marker = ActiveDownload::start(&dir, "job1", serde_json::json!({ "engine": "native" }));
-        marker.step("download");
-        assert!(take_interrupted(&dir).is_empty());
-        drop(marker.file.take());
-        drop(marker);
-        let found = take_interrupted(&dir);
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0]["step"], "download");
-        assert!(take_interrupted(&dir).is_empty());
-        {
-            let _done = ActiveDownload::start(&dir, "job2", serde_json::json!({}));
-        }
-        assert!(take_interrupted(&dir).is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[tokio::test]
-    async fn sessions_report_open_and_focused_minutes() {
-        let dir = std::env::temp_dir().join(format!("smd-tel-session-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let tel = Telemetry::new(dir.clone(), "1.0.0".into(), "dev-local".into(), "gui");
-        {
-            let mut inner = tel.inner.lock().await;
-            inner.started -= Duration::from_secs(30 * 60);
-        }
-        tel.set_focused(true).await;
-        {
-            let mut inner = tel.inner.lock().await;
-            inner.focused_since = inner.focused_since.map(|t| t - Duration::from_secs(10 * 60));
-        }
-        tel.set_focused(false).await;
-        let props = tel.inner.lock().await.session_props(&dir);
-        assert_eq!(props["uptime_min"], 30);
-        assert_eq!(props["active_min"], 10);
-        assert_eq!(props["downloading"], false);
-        let cli = Telemetry::new(dir.clone(), "1.0.0".into(), "dev-local".into(), "cli");
-        assert!(cli.inner.lock().await.session_props(&dir).get("active_min").is_none());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn diagnostic_id_is_short_and_upper_case() {
-        assert_eq!(diagnostic_id("3f2a9c1e-77aa-4b4b-9c3d-000000000000"), "3F2A9C1E");
-    }
-}
+mod tests;

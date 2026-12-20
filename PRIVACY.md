@@ -62,7 +62,8 @@ When telemetry is enabled, the app sends small events describing:
     patched folder
   - `shortcut_created` — a Windows shortcut was created
   - `update_checked` / `update_installed` — the auto-updater ran, whether the
-    check failed, and how the update was installed (`installer`, `appimage`
+    check failed, the failure category (such as timeout or rate limit),
+    and how the update was installed (`installer`, `appimage`
     or `release_page`)
   - `update_dismissed` — how the update dialog was answered (`later`, `skip`,
     `github` or `release_page`)
@@ -106,8 +107,11 @@ When telemetry is enabled, the app sends small events describing:
     the stats cleared (`lock_one`, `lock_all`, `clear_stats`), never which ones
   - `emu_profile` — a profile picture, overlay font or sound was set or removed
     (`avatar`, `font`, `achievement`, `friend`), for a font whether it came
-    from the installed fonts or a file, and whether it worked. Never the file
-    or font name
+    from the installed fonts or a file, and whether it worked. Sound imports
+    include a format category (MP3, WAV or other) and, on failure, a reason
+    such as a decoding error or size limit. Closing the sound picker without
+    selecting a file records only the sound type and that the picker closed.
+    No file names, audio, folder paths or font names are sent.
   - `emu_network` — the other players' addresses were saved, with how many as
     a range (never the addresses), or lobby_connect was started and whether it
     worked
@@ -245,6 +249,8 @@ or a server message. The set is:
 | `source_count` | how many manifest sources you have configured (a number, never the URLs) |
 | `had_mh_key` | whether a ManifestHub key was set — true or false, never the key |
 | `resumed` | true when the download was resumed from a cancelled one rather than started fresh |
+| `via` | For terminal downloads, whether a cancellation or exit followed an interrupt, termination signal, command, button or quit action |
+| `keep_files` | Whether cancellation was set to preserve the partial download |
 | `last_stage` | for cancelled and abandoned jobs, the pipeline step it was on |
 | `job` | A random value generated for each download. The start, result or interruption share it so the report can count each job once. |
 

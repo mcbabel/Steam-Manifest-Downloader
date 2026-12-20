@@ -361,6 +361,14 @@ async fn a_failed_search_clears_automatic_history_selection() {
         .layout
         .iter()
         .any(|r| r.text.as_deref() == Some(app.t("advice.rate_limited.title"))));
+    let buttons = &app.state.next_steps["search-next-steps"].actions;
+    assert_eq!(buttons.len(), 3);
+    assert_eq!(buttons[0].0.as_str(), app.t("advice.actions.retry"));
+    let retry = buttons[0].1.clone();
+    retry(&mut app);
+    assert_eq!(app.ui.value("search-appid-input"), "480");
+    assert!(app.ui.hidden("search-next-steps"));
+    assert!(!app.ui.hidden("search-loading"));
 }
 
 #[tokio::test]
@@ -399,7 +407,9 @@ async fn manifest_refresh_preserves_manual_choices_and_ignores_stale_replies() {
         ..Default::default()
     };
     app.state.set_parsed(Some(data.clone()));
+    app.ui.set_value("depotSearch", "13");
     assert!(collect_depot_configs(&mut app, &data.depots, None).is_none());
+    assert_eq!(app.ui.value("depotSearch"), "11");
     app.state.depot_custom.insert("12".into(), "321".into());
     app.state
         .depot_manifests

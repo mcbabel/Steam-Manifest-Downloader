@@ -40,45 +40,86 @@ pub fn detect_install_method() -> &'static str {
     }
 }
 
-pub async fn check_for_updates(current_version: &str) -> Result<serde_json::Value, String> {
-    let client = crate::services::net::client();
-    let url = format!(
-        "https://api.github.com/repos/{}/releases/latest",
-        GITHUB_REPO
-    );
+use crate::services::diag;
+use serde_json::{json, Value};
 
-    let response = client
+fn check_error(class: &'static str) -> Value {
+    let message = match class {
+        diag::RATE_LIMITED => "GitHub has limited update checks. Try again later.",
+        diag::UNAUTHORIZED => "GitHub denied access to the release. Check your network or proxy settings.",
+        diag::TIMEOUT => "The update check timed out. Try again in a moment.",
+        diag::DECODE => "GitHub returned invalid release information. Try again later.",
+        diag::SERVER_ERROR => "GitHub is temporarily unavailable. Try checking for updates later.",
+        diag::CONNECT => "Could not connect to GitHub. Check your internet connection and proxy settings.",
+        _ => "The update check failed. Try again later.",
+    };
+    json!({ "available": false, "error": message, "failClass": class })
+}
+
+fn status_failure(status: u16, remaining: Option<&str>, retry_after: bool) -> Value {
+    let class = if status == 403 && (remaining == Some("0") || retry_after) {
+        diag::RATE_LIMITED
+    } else {
+        diag::classify_status(status)
+    };
+    check_error(class)
+}
+
+pub fn check_event(info: &Value) -> Value {
+    let failed = info["error"].is_string();
+    let mut event = json!({ "available": !failed && info["available"] == true, "failed": failed });
+    if failed {
+        event["fail_class"] = json!(info["failClass"].as_str().unwrap_or(diag::UNKNOWN));
+    }
+    event
+}
+
+pub fn check_result(result: Result<Value, String>) -> Value {
+    result.unwrap_or_else(|_| check_error(diag::UNKNOWN))
+}
+
+pub async fn check_for_updates(current_version: &str) -> Result<Value, String> {
+    let url = format!("https://api.github.com/repos/{GITHUB_REPO}/releases/latest");
+    let response = crate::services::net::client()
         .get(&url)
         .header("User-Agent", USER_AGENT)
         .header("Accept", "application/vnd.github.v3+json")
         .send()
-        .await
-        .map_err(|e| format!("Failed to check for updates: {}", crate::services::net::describe(&e)))?;
-
+        .await;
+    let response = match response {
+        Ok(response) => response,
+        Err(e) => return Ok(check_error(diag::classify_transport(&e))),
+    };
     if !response.status().is_success() {
-        return Ok(serde_json::json!({
-            "available": false,
-            "error": format!("GitHub API returned {}", response.status()),
-        }));
+        let headers = response.headers();
+        return Ok(status_failure(
+            response.status().as_u16(),
+            headers.get("x-ratelimit-remaining").and_then(|v| v.to_str().ok()),
+            headers.contains_key("retry-after"),
+        ));
     }
+    let release = match response.json::<Value>().await {
+        Ok(release) => release,
+        Err(e) => return Ok(check_error(diag::classify_transport(&e))),
+    };
+    Ok(release_info(current_version, &release))
+}
 
-    let release: serde_json::Value = response
-        .json()
-        .await
-        .map_err(|e| format!("Failed to parse release info: {}", e))?;
-
+fn release_info(current_version: &str, release: &Value) -> Value {
     let tag = release["tag_name"].as_str().unwrap_or("");
-    let remote_version = tag.trim_start_matches('v');
-
+    let remote_version = tag.strip_prefix('v').unwrap_or(tag);
+    if remote_version.split('.').count() != 3 || !remote_version.split('.').all(|v| v.parse::<u64>().is_ok()) {
+        return check_error(diag::DECODE);
+    }
     if !is_newer_version(current_version, remote_version) {
-        return Ok(serde_json::json!({ "available": false }));
+        return json!({ "available": false });
     }
 
     let assets = release["assets"].as_array().cloned().unwrap_or_default();
     let package = crate::services::telemetry::package_kind();
     let (update_kind, asset) = pick_update_asset(package, &assets);
 
-    Ok(serde_json::json!({
+    json!({
         "available": true,
         "version": remote_version,
         "currentVersion": current_version,
@@ -90,7 +131,7 @@ pub async fn check_for_updates(current_version: &str) -> Result<serde_json::Valu
         "updateKind": update_kind,
         "releaseUrl": release["html_url"].as_str(),
         "installMethod": detect_install_method(),
-    }))
+    })
 }
 
 fn appimage_arch() -> &'static str {
@@ -341,6 +382,28 @@ pub fn is_newer_version(current: &str, remote: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn update_failures_never_look_like_a_current_version() {
+        for (error, class) in [
+            (status_failure(403, Some("0"), false), "rate_limited"),
+            (status_failure(403, None, true), "rate_limited"),
+            (status_failure(403, None, false), "unauthorized"),
+            (status_failure(429, None, false), "rate_limited"),
+            (status_failure(503, None, false), "http_5xx"),
+            (check_error(diag::TIMEOUT), "timeout"),
+            (release_info("2.0.1", &json!({})), "decode"),
+            (release_info("2.0.1", &json!({"tag_name":"v2.bad.2"})), "decode"),
+            (check_result(Err("private URL".into())), "unknown"),
+        ] {
+            assert_eq!(check_event(&error), json!({"available": false, "failed":true, "fail_class":class}));
+            assert!(!error.to_string().contains("private URL"));
+        }
+        for (tag, available) in [("v2.0.1", false), ("v2.0.2", true)] {
+            let info = release_info("2.0.1", &json!({"tag_name":tag}));
+            assert_eq!(check_event(&info), json!({"available":available,"failed":false}));
+        }
+    }
+
     use super::*;
 
     #[test]

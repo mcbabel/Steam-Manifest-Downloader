@@ -216,3 +216,25 @@ impl I18n {
         value
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn download_folder_errors_have_localized_messages_and_distinct_keys() {
+        let en = I18n::new("en");
+        let de = I18n::new("de");
+        let mut count = 0;
+        for (key, template) in &en.current {
+            if key.starts_with("backend.downloadFolder") {
+                let message = template.replace("{0}", "OS error 999");
+                assert_eq!(error_key(&message).as_ref(), Some(key));
+                assert_eq!(de.localize_error(&message), de.t(key).replace("{0}", "OS error 999"));
+                assert_ne!(de.localize_error(&message), message);
+                count += 1;
+            }
+        }
+        assert!(count >= 11);
+    }
+}
