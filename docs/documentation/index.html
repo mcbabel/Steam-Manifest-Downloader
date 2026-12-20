@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Documentation: Steam Manifest Downloader</title>
-<meta name="description" content="Install, use, configure and build Steam Manifest Downloader 2.0.1 for Windows, Linux and macOS (beta). Includes terminal commands, Docker and troubleshooting.">
+<meta name="description" content="Install, use, configure and build Steam Manifest Downloader 2.0.2 for Windows, Linux and macOS (beta). Includes terminal commands, Docker and troubleshooting.">
 <meta name="theme-color" content="#06060A">
 <link rel="canonical" href="https://smd.mcbabel.de/documentation/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Steam Manifest Downloader">
 <meta property="og:locale" content="en_US">
 <meta property="og:title" content="Documentation, Steam Manifest Downloader">
-<meta property="og:description" content="Install, use, configure and build Steam Manifest Downloader 2.0.1 for Windows, Linux and macOS (beta). Includes terminal commands, Docker and troubleshooting.">
+<meta property="og:description" content="Install, use, configure and build Steam Manifest Downloader 2.0.2 for Windows, Linux and macOS (beta). Includes terminal commands, Docker and troubleshooting.">
 <meta property="og:url" content="https://smd.mcbabel.de/documentation/">
 <meta property="og:image" content="https://smd.mcbabel.de/og.png">
 <meta property="og:image:width" content="1200">
@@ -19,7 +19,7 @@
 <meta property="og:image:alt" content="Steam Manifest Downloader: download Steam depots from a .lua or .st manifest file or an App ID">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Documentation, Steam Manifest Downloader">
-<meta name="twitter:description" content="Install, use, configure and build Steam Manifest Downloader 2.0.1.">
+<meta name="twitter:description" content="Install, use, configure and build Steam Manifest Downloader 2.0.2.">
 <meta name="twitter:image" content="https://smd.mcbabel.de/og.png">
 <link rel="icon" href="../icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="../apple-touch-icon.png">
@@ -82,7 +82,7 @@
     <a class="brand" href="../" aria-label="Steam Manifest Downloader, home">
       <img src="../icon.svg" alt="" width="26" height="26" decoding="async">
       <span class="brand__mark">SMD</span>
-      <span class="brand__ver">2.0.1</span>
+      <span class="brand__ver">2.0.2</span>
     </a>
     <nav class="nav" aria-label="Site">
       <a href="../">Home</a>
@@ -126,7 +126,7 @@
     </div>
 
     <div class="wrap">
-      <p class="kicker hero__kicker"><span class="kicker__idx">00</span> Reference for version 2.0.1</p>
+      <p class="kicker hero__kicker"><span class="kicker__idx">00</span> Reference for version 2.0.2</p>
 
       <h1 id="h-doc" class="display">
         <span class="ln ln-1">Documentation</span>
@@ -641,7 +641,7 @@ paru -S steam-manifest-downloader</code></pre>
                 <li><strong>Depot keys generation.</strong> Creates a <code>steam.keys</code> file containing all known depot decryption keys</li>
                 <li><strong>Chunk download.</strong> Keeps up to 16 chunk fetches in flight against Steam's CDN (configurable under Settings, 1 to 64). Decoding and writing happen beside that, so a slot is free for the next fetch as soon as a chunk has arrived. It decodes VZ1 (LZMA) or VSZTD (zstd) payloads and verifies each one against its CRC32 and SHA-1 before writing. Writes to the same file are serialized so concurrent chunks do not interleave. Failed chunks retry up to 8 times with exponential backoff, rotating CDN servers between attempts</li>
               </ol>
-              <p>Before the download starts, the size of the selected depots is compared with the free space at the download location. When it does not fit, SMD asks whether to start anyway. Updates are not checked, since most of the game is already there.</p>
+              <p>SMD checks that it can write to the game folder before a download or update starts. If access fails, check the permissions, drive or network share indicated by the error. Use a full path for the download folder. For new downloads, SMD also compares the selected depots with the available space and warns you if they may not fit.</p>
               <p>When a depot cannot be downloaded, because its key or manifest is missing or the connection drops, it is reported as failed and the download continues with the next one. Connection problems are retried as often as <strong>Max retries on error</strong> says, 3 by default. If the first depots all fail with a connection error and nothing got through, SMD stops early and says that Steam cannot be reached, instead of trying every depot. Error messages name the actual cause, such as a refused connection, a DNS problem or a certificate error, and never contain API keys.</p>
               <p>Chunks that already match on disk are verified and skipped, so a restarted download picks up where it left off instead of starting over. While it downloads, the native engine also writes a small checkpoint per depot, <code>.smd-depot-&lt;id&gt;.resume.json</code> in the game folder, that records up to which chunk everything is finished. It is deleted once the depot is complete.</p>
               <div class="note">
@@ -1139,7 +1139,7 @@ setManifestid(1392863, "4398981003384795747", 13789896785)</code></pre>
             <div class="prose">
               <h3 id="terminal-start">Download and start <a class="alink" href="#terminal-start" aria-label="Permalink to Download and start">#</a></h3>
               <p>On Arch, CachyOS and Manjaro, install <code>steam-manifest-downloader-terminal-bin</code> from the AUR. Run <code>smd</code> in a terminal or look for <strong>Steam Manifest Downloader – Terminal</strong> in the application menu. Older packages only provide the command.</p>
-              <p>On Windows, select <strong>Terminal (smd)</strong> if the installer offers it. Open a new Command Prompt and run <code>smd</code>, or use the Terminal shortcut in the Start menu. For a portable copy, save the <a href="../#install">terminal download</a> as <code>smd.exe</code> and run <code>.\smd.exe</code> from its folder.</p>
+              <p>On Windows, select <strong>Terminal (smd)</strong> in Setup. Open a new Command Prompt and run <code>smd</code>, or use the Terminal shortcut in the Start menu. For a portable copy, save the <a href="../#install">terminal download</a> as <code>smd.exe</code> and run <code>.\smd.exe</code> from its folder.</p>
               <p>On Linux without the AUR, save the terminal download as <code>smd</code> and run these commands from its folder.</p>
               <div class="snip">
                 <div class="snip__bar">
@@ -1149,7 +1149,7 @@ setManifestid(1392863, "4398981003384795747", 13789896785)</code></pre>
                 <pre tabindex="0"><code>chmod +x ./smd
 ./smd</code></pre>
               </div>
-              <p>On macOS, extract the archive and double-click <code>SMD Terminal.command</code> if included. Keep it next to <code>smd</code>. You can also unpack and start it in Terminal.</p>
+              <p>On macOS, extract the archive and double-click <code>SMD Terminal.command</code>. Keep it next to <code>smd</code>. You can also unpack and start it in Terminal.</p>
               <div class="snip">
                 <div class="snip__bar">
                   <p class="snip__lang">bash</p>
@@ -1235,7 +1235,7 @@ smd logout                          <span class="cm"># sign out and revoke the s
               <p>Images are published to the GitHub Container Registry for every release and every dev build. They are built for Intel and AMD processors, <code>linux/amd64</code>, and run on Linux as well as on Windows and macOS with Docker Desktop. ARM devices such as a Raspberry Pi are not supported yet.</p>
               <ul class="rows">
                 <li><span class="rows__k">latest</span><span class="rows__v">Stable images also have tags for the major, minor and full release version</span></li>
-                <li><span class="rows__k">dev</span><span class="rows__v">Latest dev build from the <code>dev</code> branch, also <code>&lt;version&gt;-dev</code> and <code>dev-&lt;commit&gt;</code></span></li>
+                <li><span class="rows__k">dev</span><span class="rows__v">Latest dev build from the <code>dev</code> branch, also <code><version>-dev</code> and <code>dev-&lt;commit&gt;</code></span></li>
               </ul>
               <div class="snip">
                 <div class="snip__bar">
@@ -1563,7 +1563,7 @@ cargo packager --release -p smd-gui --formats nsis</code></pre>
             <div class="rail">
               <p class="kicker"><span class="kicker__idx">10</span> Download</p>
               <span class="rail__rule" aria-hidden="true"></span>
-              <span class="chip chip--key">2.0.1</span>
+              <span class="chip chip--key">2.0.2</span>
             </div>
             <h2 id="h-next" class="h2-close">Get the latest stable release. <a class="alink" href="#next" aria-label="Permalink to downloads">#</a></h2>
             <p class="lead-paper">Windows installer and standalone ZIP, Linux AppImage, AUR packages for Arch, CachyOS and Manjaro, a macOS DMG in beta, the terminal version and a Docker image. Source under GPL-2.0.</p>
@@ -1618,7 +1618,7 @@ cargo packager --release -p smd-gui --formats nsis</code></pre>
     </div>
   </div>
   <div class="wrap foot__bar">
-    <span>Version 2.0.1</span>
+    <span>Version 2.0.2</span>
     <span>GPL-2.0</span>
     <span>Written in Rust</span>
   </div>

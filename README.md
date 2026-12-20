@@ -4,7 +4,7 @@
 
 **A sleek desktop app for downloading Steam game depots, adding them to Steam, and patching them with gbe_fork — all in one pipeline.**
 
-![Version](https://img.shields.io/badge/version-2.0.1-blue)
+![Version](https://img.shields.io/badge/version-2.0.2-blue)
 ![License](https://img.shields.io/badge/license-GPL--2.0-blue)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20(beta)-0078D6?logo=windows)
 ![Built with](https://img.shields.io/badge/built_with-Rust-dea584?logo=rust)
@@ -239,7 +239,7 @@ from [**Releases**](../../releases). On Arch, CachyOS and Manjaro, `paru -S stea
 installs it as `smd`. Run `smd` in a terminal or look for **Steam Manifest Downloader – Terminal**
 in your application menu. Older packages only provide the command.
 
-On Windows, select **Terminal (smd)** if the installer offers it.
+On Windows, select **Terminal (smd)** in Setup.
 Use the Start menu shortcut or run `smd` in a new Command Prompt.
 For a portable copy, save the terminal download as `smd.exe` and run `.\smd.exe` from its folder.
 Silent installs accept `/S /TERMINAL=1` to include the client and `/S /TERMINAL=0` to remove it.
@@ -255,7 +255,7 @@ chmod +x Steam-Manifest-Downloader-Terminal_*_linux-x64
 ./Steam-Manifest-Downloader-Terminal_*_linux-x64
 ```
 
-On macOS, extract the archive and double-click `SMD Terminal.command` if included. Keep it next to `smd`. You can also start it from Terminal.
+On macOS, extract the archive and double-click `SMD Terminal.command`. Keep it next to `smd`. You can also start it from Terminal.
 
 ```bash
 tar -xzf Steam-Manifest-Downloader-Terminal_*_macos-universal.tar.gz
@@ -351,7 +351,7 @@ as a Raspberry Pi are not supported yet.
 | Tag | Content |
 |---|---|
 | `latest`, `<major>`, `<major>.<minor>`, `<version>` | Stable release tags |
-| `dev`, `2.0.1-dev`, `dev-<commit>` | Latest dev build from the `dev` branch |
+| `dev`, `<version>-dev`, `dev-<commit>` | Latest dev build from the `dev` branch |
 
 ```bash
 docker run --rm \

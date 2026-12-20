@@ -1,6 +1,6 @@
 # Maintainer: MCbabel <https://github.com/MCbabel>
 pkgname=steam-manifest-downloader
-pkgver=1.5.0
+pkgver=2.0.2
 pkgrel=1
 pkgdesc="Download Steam game depots and manifests with a native desktop app"
 arch=('x86_64')
@@ -23,7 +23,7 @@ makedepends=(
   'cargo'
 )
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
-sha256sums=('082d44c119c3a7af1c8cf3d76c8e05e141fa1a726a6f3dc50ea60ee438918396')
+sha256sums=('01db39500d0fe09036bc095cea41199ad5722d85a73d079c3b6f87a647f0d596')
 
 prepare() {
   cd "Steam-Manifest-Downloader-${pkgver}"
