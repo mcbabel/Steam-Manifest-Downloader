@@ -150,6 +150,7 @@
     "downloadCountSize": "Herunterladen ({count}) – ~{size}",
     "repairNotice": "Prüfmodus: Jede Datei in <strong>{path}</strong> wird mit dem installierten Stand verglichen. Nur beschädigte oder fehlende Teile werden neu geladen, es wird nichts aktualisiert.",
     "autoSelect": "Wie Steam wählen",
+    "reviewPackage": "Steam bietet verschiedene Pakete an. Prüfe die markierten Depots.",
     "autoSelectTitle": "Wie Steam gewählt: {count} von {total} Depots",
     "autoSelectSkipped": "übersprungen: {list}",
     "platformFallback": "für keine der gewählten Plattformen gibt es eine Version, deshalb {platform}",
@@ -158,7 +159,8 @@
     "skipReason": {
       "other_platform": "andere Plattform",
       "arch32": "32-Bit",
-      "regional_variant": "andere Regionalversion",
+      "package_choice": "Paket prüfen",
+      "other_package": "anderes Steam-Paket",
       "other_language": "andere Sprache",
       "low_violence": "entschärfte Version",
       "dlc": "DLC (nicht ausgewählt)",

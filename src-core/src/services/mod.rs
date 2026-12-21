@@ -11,6 +11,8 @@ pub mod depot_keys_generator;
 pub mod depot_runner;
 pub mod depot_select;
 pub mod steam_store_api;
+mod binary_kv;
+mod steam_packages;
 pub mod steam_assets;
 pub mod settings;
 pub mod embedded_tools;

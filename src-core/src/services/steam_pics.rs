@@ -40,6 +40,15 @@ pub struct DepotMetadata {
     pub optional_dlc: bool,
     #[serde(rename = "sharedInstall", default, skip_serializing_if = "std::ops::Not::not")]
     pub shared_install: bool,
+    #[serde(rename = "packageExclusion", default, skip_serializing_if = "Option::is_none")]
+    pub package_exclusion: Option<PackageExclusion>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PackageExclusion {
+    Other,
+    Review,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -236,6 +245,7 @@ pub async fn fetch_depots_with_names(
                 low_violence,
                 optional_dlc,
                 shared_install,
+                package_exclusion: None,
             });
         }
 
