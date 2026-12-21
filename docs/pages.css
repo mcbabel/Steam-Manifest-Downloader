@@ -104,6 +104,7 @@
   max-width: 72ch;
 }
 .log__d code { overflow-wrap: anywhere; }
+.log__command { white-space: nowrap; }
 .log__d strong {
   color: var(--d-ink);
   font-variation-settings: 'wght' 700;

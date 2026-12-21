@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Steam Manifest Downloader changelog, 1.0.0 to 2.0.2</title>
-<meta name="description" content="Steam Manifest Downloader 2.0.2 release notes and version history from 1.0.0, including fixes, new features and upgrade information.">
+<title>Steam Manifest Downloader changelog, 1.0.0 to 2.0.3</title>
+<meta name="description" content="Steam Manifest Downloader 2.0.3 release notes and version history from 1.0.0, including fixes, new features and upgrade information.">
 <meta name="theme-color" content="#06060A">
 <link rel="canonical" href="https://smd.mcbabel.de/changelog/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Steam Manifest Downloader">
 <meta property="og:locale" content="en_US">
 <meta property="og:title" content="Changelog, Steam Manifest Downloader">
-<meta property="og:description" content="Steam Manifest Downloader 2.0.2 release notes and version history from 1.0.0, including fixes, new features and upgrade information.">
+<meta property="og:description" content="Steam Manifest Downloader 2.0.3 release notes and version history from 1.0.0, including fixes, new features and upgrade information.">
 <meta property="og:url" content="https://smd.mcbabel.de/changelog/">
 <meta property="og:image" content="https://smd.mcbabel.de/og.png">
 <meta property="og:image:width" content="1200">
@@ -19,7 +19,7 @@
 <meta property="og:image:alt" content="Steam Manifest Downloader: download Steam depots from a .lua or .st manifest file or an App ID">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Changelog, Steam Manifest Downloader">
-<meta name="twitter:description" content="Steam Manifest Downloader release notes from 1.0.0 through 2.0.2.">
+<meta name="twitter:description" content="Steam Manifest Downloader release notes from 1.0.0 through 2.0.3.">
 <meta name="twitter:image" content="https://smd.mcbabel.de/og.png">
 <link rel="icon" href="../icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="../apple-touch-icon.png">
@@ -38,7 +38,7 @@
    "name": "Changelog",
    "url": "https://smd.mcbabel.de/changelog/",
    "inLanguage": "en",
-   "dateModified": "2026-12-20",
+   "dateModified": "2026-12-21",
    "about": {
     "@id": "https://smd.mcbabel.de/#app"
    },
@@ -126,17 +126,18 @@
     </div>
 
     <div class="wrap">
-      <p class="kicker hero__kicker"><span class="kicker__idx">00</span> Version history, 1.0.0 to 2.0.2</p>
+      <p class="kicker hero__kicker"><span class="kicker__idx">00</span> Version history, 1.0.0 to 2.0.3</p>
 
       <h1 id="h-log" class="display">
         <span class="ln ln-1">Changelog</span>
-        <span class="ln ln-2"><span class="stroke">[ 12 Versions ]</span></span>
+        <span class="ln ln-2"><span class="stroke">[ 13 Versions ]</span></span>
         <span class="ln ln-3">every change, newest first</span>
       </h1>
 
-      <p class="lead hero__deck">Version 2.0.2 adds MP3 support for overlay sounds and new ways to launch the terminal app. It also checks your download folder before starting and helps you find the depot that needs a manifest ID.</p>
+      <p class="lead hero__deck">Version 2.0.3 lets you resume interrupted downloads from History after a power loss. It also fixes duplicate depot selections, including a second regional copy of Dragon’s Dogma 2.</p>
 
       <nav class="hero__cta" aria-label="Jump to a version">
+        <a class="btn btn--ghost btn--sm" href="#v203">2.0.3</a>
         <a class="btn btn--ghost btn--sm" href="#v202">2.0.2</a>
         <a class="btn btn--ghost btn--sm" href="#v201">2.0.1</a>
         <a class="btn btn--ghost btn--sm" href="#v200">2.0.0</a>
@@ -154,11 +155,11 @@
       <dl class="facts frame">
         <div class="fact">
           <dt>Latest notes</dt>
-          <dd>2.0.2</dd>
+          <dd>2.0.3</dd>
         </div>
         <div class="fact">
           <dt>Versions listed</dt>
-          <dd>12</dd>
+          <dd>13</dd>
         </div>
         <div class="fact">
           <dt>First release</dt>
@@ -180,9 +181,58 @@
         <span class="chip">newest first</span>
       </div>
       <h2 id="h-rel" class="display-2">Version history</h2>
-      <p class="lead">See the <a href="https://github.com/MCbabel/Steam-Manifest-Downloader/releases/tag/v2.0.2">2.0.2 release on GitHub</a> for downloads and upgrade instructions.</p>
+      <p class="lead">For downloads and upgrade instructions, see the <a href="https://github.com/MCbabel/Steam-Manifest-Downloader/releases/latest">latest stable release on GitHub</a>.</p>
 
       <div class="relist">
+
+        <article class="rel frame" id="v203">
+          <div class="rel__head">
+            <h3 class="rel__ver">v2.0.3</h3>
+            <p class="rel__date">Unreleased</p>
+          </div>
+          <ul class="log">
+            <li>
+              <span class="tag tag--add">Added</span>
+              <p class="log__d">After a power loss or unexpected shutdown, open <strong>History</strong> to resume a native download. SMD saves the destination, depot selection and folder layout locally before the download starts.</p>
+            </li>
+            <li>
+              <span class="tag tag--add">Added</span>
+              <p class="log__d">The depot list now marks regional alternatives that automatic selection skips. You can still select those depots by hand.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d"><strong>Like Steam</strong> is on by default for new profiles. Existing preferences are preserved. Automatic download start and DLC selection remain off by default.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">The terminal reads supplied key files before recommending depots. If it cannot choose, run <code class="log__command">--list</code> to review the options. Use <code class="log__command">--depots</code> to pick the IDs you want.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">Stopping a container with <code class="log__command">docker stop</code> preserves partial downloads. Pressing <code class="log__command">Ctrl+C</code> still follows your cancellation setting.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">The desktop app and terminal can show time estimates longer than 24 hours. The desktop app also translates the time remaining and the initial estimate message.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">For <strong>Dragon’s Dogma 2</strong> (App 2054970), automatic selection prefers the international depots 2054971 and 2054973 when both editions are available. This avoids downloading the Japanese edition alongside them.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">Repeated depot IDs are counted once. Shared installers and excluded DLC no longer influence the platform recommendation for the base game.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">A late recommendation no longer overwrites a manual change to the depot selection. If Steam cannot supply DLC names, SMD keeps the available base game metadata.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">Resuming a download keeps its history entry until a replacement is ready. Opening another copy of SMD leaves active downloads alone.</p>
+            </li>
+          </ul>
+        </article>
 
         <article class="rel frame" id="v202">
           <div class="rel__head">

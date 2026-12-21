@@ -5953,7 +5953,7 @@ checksum = "f9395f0f0eee849a9b707b2f06bb92a6a422090e2123bb2ef8e87a0e61892a8e"
 
 [[package]]
 name = "smd-core"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "aes 0.9.4",
  "aurelia-steam-vent-proto",
@@ -5999,7 +5999,7 @@ dependencies = [
 
 [[package]]
 name = "smd-gui"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "calloop 0.14.5",
  "calloop-wayland-source 0.4.1",
@@ -6035,7 +6035,7 @@ dependencies = [
 
 [[package]]
 name = "smd-tui"
-version = "2.0.2"
+version = "2.0.3"
 dependencies = [
  "chrono",
  "clap",
