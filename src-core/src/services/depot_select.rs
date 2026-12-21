@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::services::settings::Settings;
-use crate::services::steam_pics::{DepotMetadata, DepotRole};
+use crate::services::steam_pics::{DepotMetadata, DepotRole, PackageExclusion};
 
 pub const STEAM_LANGUAGES: &[&str] = &[
     "english",
@@ -51,7 +51,8 @@ pub enum SkipReason {
     OtherPlatform,
     Arch32,
     OtherLanguage,
-    RegionalVariant,
+    OtherPackage,
+    PackageChoice,
     LowViolence,
     Dlc,
     OptionalDlc,
@@ -65,7 +66,8 @@ impl SkipReason {
             SkipReason::OtherPlatform => "other_platform",
             SkipReason::Arch32 => "arch32",
             SkipReason::OtherLanguage => "other_language",
-            SkipReason::RegionalVariant => "regional_variant",
+            SkipReason::OtherPackage => "other_package",
+            SkipReason::PackageChoice => "package_choice",
             SkipReason::LowViolence => "low_violence",
             SkipReason::Dlc => "dlc",
             SkipReason::OptionalDlc => "optional_dlc",
@@ -89,6 +91,8 @@ pub struct Selection {
     pub platform: String,
     pub language: String,
     pub known: bool,
+    #[serde(default, rename = "reviewPackage")]
+    pub review_package: bool,
     #[serde(default)]
     pub fallback: bool,
 }
@@ -201,29 +205,13 @@ pub fn unique_depots<T>(items: &mut Vec<T>, id: impl Fn(&T) -> &str) {
     items.retain(|d| seen.insert(id(d).to_owned()));
 }
 
-fn regional_alternatives(candidates: &[String]) -> Vec<&'static str> {
-    const INTERNATIONAL: [&str; 2] = ["2054971", "2054973"];
-    const JAPAN: [&str; 2] = ["2054972", "2054974"];
-    let has = |id: &str| candidates.iter().any(|candidate| candidate == id);
-    if INTERNATIONAL.iter().all(|id| has(id)) {
-        return JAPAN.to_vec();
-    }
-    if JAPAN.iter().all(|id| has(id)) {
-        return INTERNATIONAL.to_vec();
-    }
-    INTERNATIONAL.into_iter().zip(JAPAN)
-        .filter_map(|(intl, jp)| (has(intl) && has(jp)).then_some(jp))
-        .collect()
-}
-
 pub fn recommend(meta: &[DepotMetadata], candidates: &[String], prefs: &Prefs) -> Selection {
     let index: std::collections::HashMap<_, _> = meta.iter().map(|m| (m.depot_id.as_str(), m)).collect();
     let find = |id: &str| index.get(id).copied();
-    let alternatives = regional_alternatives(candidates);
     let eligible = |m: &DepotMetadata| {
         !m.shared_install && !m.low_violence
             && (m.role != DepotRole::Dlc || (prefs.include_dlc && !m.optional_dlc))
-            && !alternatives.contains(&m.depot_id.as_str())
+            && m.package_exclusion.is_none()
     };
     let known: Vec<(&String, &DepotMetadata)> = candidates
         .iter()
@@ -298,15 +286,16 @@ pub fn recommend(meta: &[DepotMetadata], candidates: &[String], prefs: &Prefs) -
         if !seen.insert(id) {
             continue;
         }
-        if alternatives.contains(&id.as_str()) {
-            skipped.push(Skipped { depot_id: id.clone(), reason: SkipReason::RegionalVariant });
-            continue;
-        }
         let Some(m) = find(id) else {
             selected.push(id.clone());
             continue;
         };
-        let reason = if m.shared_install {
+        let reason = if let Some(exclusion) = m.package_exclusion {
+            Some(match exclusion {
+                PackageExclusion::Other => SkipReason::OtherPackage,
+                PackageExclusion::Review => SkipReason::PackageChoice,
+            })
+        } else if m.shared_install {
             Some(SkipReason::Redistributable)
         } else if !on_platform(m) {
             Some(SkipReason::OtherPlatform)
@@ -333,6 +322,7 @@ pub fn recommend(meta: &[DepotMetadata], candidates: &[String], prefs: &Prefs) -
     }
 
     Selection {
+        review_package: skipped.iter().any(|s| s.reason == SkipReason::PackageChoice),
         selected,
         skipped,
         platform,
@@ -418,6 +408,7 @@ mod tests {
             low_violence: false,
             optional_dlc: false,
             shared_install: false,
+            package_exclusion: None,
         }
     }
 
@@ -608,22 +599,23 @@ mod tests {
     }
 
     #[test]
-    fn dragons_dogma_2_uses_the_international_pair_from_package_941848() {
-        let all = ids(&["2054974", "2054971", "2054973", "2054972", "2054971", "2054974"]);
-        let meta: Vec<_> = all.iter().map(|id| depot(id, DepotRole::SharedContent)).collect();
+    fn package_membership_is_independent_of_order_language_and_size() {
+        let mut other = depot("20", DepotRole::SharedContent);
+        other.package_exclusion = Some(PackageExclusion::Other);
+        let base = depot("83", DepotRole::SharedContent);
+        let mut data = depot("71", DepotRole::SharedContent);
+        data.manifest_size = Some(12);
+        let mut extra = data.clone();
+        extra.depot_id = "13".into();
+        extra.package_exclusion = Some(PackageExclusion::Other);
+        let meta = vec![other, base, data, extra];
         for language in ["german", "english", "japanese"] {
-            let choice = recommend_keyed(&meta, &all, |_| true, &prefs("linux", language));
-            assert_eq!(choice.selected, ids(&["2054971", "2054973"]));
+            let choice = recommend_keyed(&meta, &ids(&["20", "71", "13", "83", "71"]), |_| true, &prefs("linux", language));
+            assert_eq!(choice.selected, ids(&["71", "83"]));
             assert_eq!(choice.skipped.len(), 2);
-            for id in ["2054972", "2054974"] {
-                assert_eq!(reason(&choice, id), Some(SkipReason::RegionalVariant));
-            }
+            assert_eq!(reason(&choice, "20"), Some(SkipReason::OtherPackage));
+            assert_eq!(reason(&choice, "13"), Some(SkipReason::OtherPackage));
         }
-        let jp = ids(&["2054972", "2054974"]);
-        let wanted = prefs("windows", "english");
-        assert_eq!(recommend(&meta, &jp, &wanted).selected, jp);
-        let jp_only = recommend_keyed(&meta, &all, |id| id != "2054973", &wanted);
-        assert_eq!(jp_only.selected, ids(&["2054974", "2054972"]));
     }
 
     #[test]

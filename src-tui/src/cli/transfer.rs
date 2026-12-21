@@ -144,7 +144,7 @@ pub async fn download(dir: PathBuf, args: DownloadArgs) -> i32 {
     if wanted.is_empty() && args.update.is_none() && like_steam {
         let meta = match plan.app_id.parse::<u32>() {
             Ok(n) => tokio::select! {
-                r = smd_core::services::depot_info::selection_metadata(meta_session.clone(), &dir, n) => r,
+                r = smd_core::services::depot_info::selection_metadata(&core, meta_session.clone(), &dir, n) => r,
                 _ = stopped() => return 130,
             },
             Err(_) => Err("invalid app id".to_string()),
@@ -181,7 +181,12 @@ pub async fn download(dir: PathBuf, args: DownloadArgs) -> i32 {
                     },
                     &prefs,
                 );
-                if choice.known {
+                if choice.review_package {
+                    if !args.list {
+                        errln!("{}", t("tui.cli.autoSelectFailed"));
+                        return 1;
+                    }
+                } else if choice.known {
                     if !args.json {
                         outln!("{}", auto_choice_line(&choice, candidates.len()));
                     }

@@ -635,7 +635,7 @@ impl App {
         self.spawn(async move {
             let r = match app_id.parse::<u32>() {
                 Ok(n) => {
-                    smd_core::services::depot_info::selection_metadata(core.steam_session.clone(), &dir, n)
+                    smd_core::services::depot_info::selection_metadata(&core, core.steam_session.clone(), &dir, n)
                     .await
                 }
                 Err(_) => Err("invalid app id".into()),

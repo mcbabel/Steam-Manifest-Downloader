@@ -91,11 +91,23 @@ impl From<DepotInfo> for super::steam_pics::DepotMetadata {
             low_violence: info.low_violence,
             optional_dlc: info.optional_dlc,
             shared_install: info.shared_install,
+            package_exclusion: None,
         }
     }
 }
 
 pub async fn selection_metadata(
+    state: &super::AppState,
+    session: std::sync::Arc<super::steam_session::SteamSession>,
+    app_data_dir: &Path,
+    app_id: u32,
+) -> Result<Vec<super::steam_pics::DepotMetadata>, String> {
+    let mut depots = available_depots(session.clone(), app_data_dir, app_id).await?;
+    super::steam_packages::annotate(state, session, app_id, &mut depots).await;
+    Ok(depots)
+}
+
+async fn available_depots(
     session: std::sync::Arc<super::steam_session::SteamSession>,
     app_data_dir: &Path,
     app_id: u32,
@@ -247,20 +259,20 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn fallback_metadata_separates_regional_variants_shared_installers_and_dlc() {
+    fn fallback_metadata_separates_shared_installers_and_dlc() {
         use super::super::depot_select::{recommend, prefs_from_settings};
-        let response = json!({"data":{"2054970":{"depots":{
-            "2054971":{}, "2054972":{}, "2054973":{}, "2054974":{},
-            "228988":{"sharedinstall":"1", "depotfromapp":"228980","config":{"oslist":"windows"}},
-            "2593290":{"dlcappid":"2593290"}
+        let response = json!({"data":{"30":{"depots":{
+            "31":{}, "49":{},
+            "67":{"sharedinstall":"1", "depotfromapp":"66","config":{"oslist":"windows"}},
+            "95":{"dlcappid":"95"}
         }}}});
-        let metadata: Vec<crate::services::steam_pics::DepotMetadata> = parse_depots(&response, "2054970").unwrap()
+        let metadata: Vec<crate::services::steam_pics::DepotMetadata> = parse_depots(&response, "30").unwrap()
             .into_iter().map(Into::into).collect();
         let candidates: Vec<_> = metadata.iter().map(|m| m.depot_id.clone()).collect();
         let prefs = prefs_from_settings(&Default::default(), "de");
         let mut chosen = recommend(&metadata, &candidates, &prefs).selected;
         chosen.sort();
-        assert_eq!(chosen, ["2054971", "2054973"]);
+        assert_eq!(chosen, ["31", "49"]);
     }
 
     #[test]

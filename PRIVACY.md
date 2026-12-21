@@ -376,6 +376,10 @@ account name, SteamID and token are never sent to the maintainer, never
 written into the settings, the history or a log, and signing out revokes the
 sign-in at Steam. Branch passwords are only sent to Steam and never stored.
 
+## Depot selection
+
+SMD uses the app ID to look up public Steam Store information. For games with multiple base game depots it also asks Steam for the contents of the listed packages. This lookup uses the existing Steam connection. The package information is not sent to the telemetry server.
+
 ## Local download recovery
 
 SMD saves the download configuration in the local app data folder while a download runs. This includes the destination, selected depots, manifest references and any depot keys needed to resume. It excludes the ManifestHub API key and branch password. If the process stops unexpectedly, History can recover this record on the next launch. Recovery data stays on your device and works with telemetry disabled.

@@ -212,7 +212,7 @@ fn maybe_auto_select_depots(app: &mut App, depots: Vec<Value>, settings: Value) 
         let Some(selection) = selection else { return };
         let known = selection["known"].as_bool().unwrap_or(false);
         let any = selection["selected"].as_array().is_some_and(|list| !list.is_empty());
-        if known && any && auto_start && !app.state.depot_selection_touched && !app.state.queue_running {
+        if known && any && auto_start && selection["reviewPackage"] != true && !app.state.depot_selection_touched && !app.state.queue_running {
             schedule_auto_start(app);
         }
     });
@@ -449,7 +449,14 @@ fn render_auto_select_note(app: &mut App, selection: &Value, total: usize) {
         return app.ui.hide("auto-select-note");
     }
     let count = selection["selected"].as_array().map(Vec::len).unwrap_or(0);
-    app.ui.set_text_with(&app.i18n, "auto-select-title", move |i18n| tr!(i18n, "select.autoSelectTitle", count = count, total = total));
+    let review = selection["reviewPackage"] == true;
+    app.ui.set_text_with(&app.i18n, "auto-select-title", move |i18n| {
+        if review {
+            tr!(i18n, "select.reviewPackage")
+        } else {
+            tr!(i18n, "select.autoSelectTitle", count = count, total = total)
+        }
+    });
     let mut counts: Vec<(String, usize)> = Vec::new();
     for entry in selection["skipped"].as_array().into_iter().flatten() {
         let reason = str_of(entry, "reason");

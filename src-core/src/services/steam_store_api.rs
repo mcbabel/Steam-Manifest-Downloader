@@ -14,6 +14,8 @@ pub struct GameInfo {
     pub app_type: Option<String>,
     #[serde(default)]
     pub dlc: Vec<u32>,
+    #[serde(default)]
+    pub packages: Vec<u32>,
     #[serde(rename = "drmNotice", default, skip_serializing_if = "Option::is_none")]
     pub drm_notice: Option<String>,
     #[serde(default)]
@@ -95,6 +97,10 @@ pub async fn get_game_info(
             .get("type")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string()),
+        packages: app_data["packages"].as_array().into_iter().flatten()
+            .filter_map(|id| u32::try_from(id.as_u64()?).ok())
+            .filter(|&id| id != 0)
+            .collect(),
         dlc: app_data
             .get("dlc")
             .and_then(|v| v.as_array())

@@ -134,7 +134,7 @@
         <span class="ln ln-3">every change, newest first</span>
       </h1>
 
-      <p class="lead hero__deck">Version 2.0.3 lets you resume interrupted downloads from History after a power loss. It also fixes duplicate depot selections, including a second regional copy of Dragon’s Dogma 2.</p>
+      <p class="lead hero__deck">Version 2.0.3 lets you resume interrupted downloads from History after a power loss. It also uses Steam package data to avoid selecting depots from different editions together.</p>
 
       <nav class="hero__cta" aria-label="Jump to a version">
         <a class="btn btn--ghost btn--sm" href="#v203">2.0.3</a>
@@ -197,7 +197,7 @@
             </li>
             <li>
               <span class="tag tag--add">Added</span>
-              <p class="log__d">The depot list now marks regional alternatives that automatic selection skips. You can still select those depots by hand.</p>
+              <p class="log__d">When Steam packages disagree about comparable depots, SMD marks them for review and pauses automatic start. You can select them manually.</p>
             </li>
             <li>
               <span class="tag tag--chg">Changed</span>
@@ -217,7 +217,7 @@
             </li>
             <li>
               <span class="tag tag--fix">Fixed</span>
-              <p class="log__d">For <strong>Dragon’s Dogma 2</strong> (App 2054970), automatic selection prefers the international depots 2054971 and 2054973 when both editions are available. This avoids downloading the Japanese edition alongside them.</p>
+              <p class="log__d">Automatic selection checks the Steam Store packages for your region to avoid combining different editions. Platform, language and DLC choices are handled separately.</p>
             </li>
             <li>
               <span class="tag tag--fix">Fixed</span>

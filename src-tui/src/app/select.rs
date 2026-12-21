@@ -165,6 +165,7 @@ impl App {
         self.wiz.selected = choice.selected.iter().cloned().collect();
         if !manual
             && choice.known
+            && !choice.review_package
             && !choice.selected.is_empty()
             && self.settings.auto_start_download
             && !self.queue_running
@@ -244,10 +245,11 @@ impl App {
             widgets::button(buf, ctx, row.right().saturating_sub(bw), row.y, bw, &spec);
             row.width = row.width.saturating_sub(bw + 1);
         }
-        let title = tf(
-            "select.autoSelectTitle",
-            &[("count", &choice.selected.len()), ("total", &total)],
-        );
+        let title = if choice.review_package {
+            t("select.reviewPackage")
+        } else {
+            tf("select.autoSelectTitle", &[("count", &choice.selected.len()), ("total", &total)])
+        };
         widgets::line(
             buf,
             row,

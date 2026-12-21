@@ -51,7 +51,7 @@ pub async fn fetch_depot_metadata_steam(app: &Cx, app_id: String) -> Result<Vec<
     let app_id_u: u32 = app_id
         .parse()
         .map_err(|_| format!("Invalid app id '{}'", app_id))?;
-    depot_info::selection_metadata(state.steam_session.clone(), &app.data_dir(), app_id_u).await
+    depot_info::selection_metadata(&state, state.steam_session.clone(), &app.data_dir(), app_id_u).await
 }
 
 pub async fn recommend_depots(
