@@ -22,7 +22,7 @@ flate2 = "1"
 zip = "9"
 chrono = { version = "0.4", features = ["serde"] }
 dryoc = "2.0"
-sevenz-rust2 = { version = "0.28", default-features = false, features = ["util"] }
+sevenz-rust2 = { version = "0.29", default-features = false, features = ["util"] }
 tar = "0.4"
 bzip2 = "0.6"
 walkdir = "3"
