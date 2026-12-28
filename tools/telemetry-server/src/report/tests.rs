@@ -277,3 +277,35 @@ fn matches_late_starts_and_ignores_duplicate_results_and_unkeyed_legacy_events()
     assert_eq!((stats.started, stats.complete, stats.cancelled), (1, 1, 1));
     assert_eq!((stats.missing_start, stats.lost), (1, 0));
 }
+
+#[test]
+fn separates_recovered_and_unattributed_panics_from_crashes() {
+    let when = day("2026-03-02");
+    let events = parse_record(&record("2026-03-02", "one", "2.0.3", serde_json::json!([
+        {"kind":"crash"},
+        {"kind":"worker_panic"},
+        {"kind":"legacy_panic"},
+        {"kind":"renderer_recovered"}
+    ])), when, false);
+    assert_eq!(versions(&events)[0].1.crashes, 1);
+    let html = render(&events, when, 1);
+    for title in ["Renderer recoveries", "Background task panics", "Panics with unknown origin"] {
+        assert!(html.contains(title), "{title}");
+    }
+}
+
+#[test]
+fn download_report_separates_measured_stalls_and_optional_feedback() {
+    let when = day("2026-03-02");
+    let events = parse_record(&record("2026-03-02", "one", "2.0.3", serde_json::json!([
+        {"kind":"download_completed","props":{"outcome":"cancelled","cancel_reason":"selection","network_mib_s":"0.25-1","chunk_retries":"3-4","network_stalls":"1","network_idle_max":"10-15s","depot_progress":"25-49","speed_limited":true}},
+        {"kind":"download_completed","props":{"outcome":"complete","cancel_reason":"invalid_example"}},
+        {"kind":"download_completed","props":{"outcome":"cancelled"}}
+    ])), when, false);
+    let html = render(&events, when, 1);
+    for value in ["Voluntary cancellation feedback", "selection", "0.25-1", "3-4", "10-15s", "25-49"] {
+        assert!(html.contains(value), "{value}");
+    }
+    assert!(!html.contains("invalid_example"));
+    assert_eq!(versions(&events)[0].1.cancelled, 2);
+}
