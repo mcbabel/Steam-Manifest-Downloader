@@ -340,6 +340,21 @@ pub async fn fetch_manifest_request_code(
     .await
 }
 
+fn is_no_cdn_token_error(err: &steam_vent::NetworkError) -> bool {
+    use steam_vent::{EResult, NetworkError};
+    matches!(
+        err,
+        NetworkError::ApiError(
+            EResult::Fail
+                | EResult::AccessDenied
+                | EResult::InvalidParam
+                | EResult::FileNotFound
+                | EResult::NoMatch
+                | EResult::NoMatchingURL
+        )
+    )
+}
+
 pub async fn fetch_cdn_auth_token(
     session: Arc<SteamSession>,
     host: &str,
@@ -360,13 +375,44 @@ pub async fn fetch_cdn_auth_token(
                     host_name: Some(host),
                     ..Default::default()
                 };
-                let resp = conn
-                    .service_method(req)
-                    .await
-                    .map_err(|e| format!("GetCDNAuthToken failed: {}", e))?;
-                Ok(resp.token)
+                match conn.service_method(req).await {
+                    Ok(resp) => Ok(resp.token),
+                    Err(e) if is_no_cdn_token_error(&e) => Ok(None),
+                    Err(e) => Err(format!("GetCDNAuthToken failed: {}", e)),
+                }
             }
         },
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use steam_vent::{EResult, NetworkError};
+
+    #[test]
+    fn permanent_cdn_token_rejections_do_not_trigger_session_reset() {
+        for code in [
+            EResult::Fail,
+            EResult::AccessDenied,
+            EResult::InvalidParam,
+            EResult::FileNotFound,
+            EResult::NoMatch,
+            EResult::NoMatchingURL,
+        ] {
+            assert!(is_no_cdn_token_error(&NetworkError::ApiError(code)), "{:?}", code);
+        }
+        for err in [
+            NetworkError::Timeout,
+            NetworkError::EOF,
+            NetworkError::ApiError(EResult::Busy),
+            NetworkError::ApiError(EResult::ServiceUnavailable),
+            NetworkError::ApiError(EResult::TryAnotherCM),
+            NetworkError::ApiError(EResult::NotLoggedOn),
+            NetworkError::ApiError(EResult::RateLimitExceeded),
+        ] {
+            assert!(!is_no_cdn_token_error(&err), "{:?}", err);
+        }
+    }
 }

@@ -478,3 +478,61 @@ mod pipeline_tests {
         .is_err());
     }
 }
+
+mod token_cache_tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    #[tokio::test]
+    async fn absent_token_is_cached_and_coalesced_across_concurrent_callers() {
+        let cache = Arc::new(TokenCache::default());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut set = tokio::task::JoinSet::new();
+        for _ in 0..8 {
+            let cache = cache.clone();
+            let calls = calls.clone();
+            set.spawn(async move {
+                get_or_fetch_token_with(&cache, "cache.example", 480, 481, || {
+                    let calls = calls.clone();
+                    async move {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                        Ok(None)
+                    }
+                })
+                .await
+            });
+        }
+        while let Some(res) = set.join_next().await {
+            assert_eq!(res.unwrap(), None);
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn transient_token_errors_are_not_cached() {
+        let cache = TokenCache::default();
+        let calls = AtomicUsize::new(0);
+        let first = get_or_fetch_token_with(&cache, "cache.example", 480, 481, || async {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Err("GetCDNAuthToken timed out".into())
+        })
+        .await;
+        assert_eq!(first, None);
+
+        let second = get_or_fetch_token_with(&cache, "cache.example", 480, 481, || async {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(Some("?token=abc".into()))
+        })
+        .await;
+        assert_eq!(second.as_deref(), Some("?token=abc"));
+
+        let third = get_or_fetch_token_with(&cache, "cache.example", 480, 481, || async {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(Some("?token=other".into()))
+        })
+        .await;
+        assert_eq!(third.as_deref(), Some("?token=abc"));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+}

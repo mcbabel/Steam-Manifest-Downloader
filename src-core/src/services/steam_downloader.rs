@@ -357,6 +357,9 @@ async fn download_chunks_from_manifest(
     })
 }
 
+type TokenEntry = Arc<Mutex<Option<Option<String>>>>;
+type TokenCache = Mutex<HashMap<String, TokenEntry>>;
+
 struct Transfer {
     http: Client,
     session: Arc<SteamSession>,
@@ -368,7 +371,7 @@ struct Transfer {
     pause: Arc<AtomicBool>,
     network: Semaphore,
     processing: Arc<Semaphore>,
-    token_cache: Mutex<HashMap<String, Option<String>>>,
+    token_cache: TokenCache,
 }
 
 #[derive(Default)]
@@ -703,22 +706,43 @@ const VERIFY_BATCH_CHUNKS: usize = 4096;
 const BUFFER_SIZE: usize = 128 * 1024;
 
 async fn get_or_fetch_token(
-    cache: &Mutex<HashMap<String, Option<String>>>,
+    cache: &TokenCache,
     session: Arc<SteamSession>,
     host: &str,
     app_id: u32,
     depot_id: u32,
 ) -> Option<String> {
+    get_or_fetch_token_with(cache, host, app_id, depot_id, || {
+        fetch_cdn_auth_token(session, host, app_id, depot_id)
+    })
+    .await
+}
+
+async fn get_or_fetch_token_with<F, Fut>(
+    cache: &TokenCache,
+    host: &str,
+    app_id: u32,
+    depot_id: u32,
+    fetch: F,
+) -> Option<String>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<Option<String>, String>>,
+{
     let key = format!("{}:{}:{}", host, app_id, depot_id);
-    {
-        let guard = cache.lock().await;
-        if let Some(entry) = guard.get(&key) {
-            return entry.clone();
-        }
+    let entry = {
+        let mut guard = cache.lock().await;
+        guard
+            .entry(key)
+            .or_insert_with(|| Arc::new(Mutex::new(None)))
+            .clone()
+    };
+    let mut slot = entry.lock().await;
+    if let Some(cached) = slot.as_ref() {
+        return cached.clone();
     }
-    let token = fetch_cdn_auth_token(session, host, app_id, depot_id).await.ok()?;
-    let mut guard = cache.lock().await;
-    guard.entry(key).or_insert_with(|| token.clone());
+    let token = fetch().await.ok()?;
+    *slot = Some(token.clone());
     token
 }
 
