@@ -529,13 +529,14 @@ pub async fn download(dir: PathBuf, args: DownloadArgs) -> i32 {
 }
 
 fn cancellation_props(event: &Value, signal: Option<&str>, elapsed: Duration) -> Value {
-    serde_json::json!({
+    let diag = event["diag"].as_object().cloned().unwrap_or_default();
+    merged(&diag, serde_json::json!({
         "success": false,
         "outcome": "cancelled",
         "via": signal.unwrap_or("command"),
         "keep_files": event["diag"]["keep_files"].as_bool(),
         "duration_bucket": smd_core::services::diag::duration_bucket(elapsed.as_secs()),
-    })
+    }))
 }
 
 async fn shutdown_after_download() {
@@ -783,12 +784,13 @@ mod tests {
     fn confirmed_signals_count_as_cancellations_and_retain_job_context() {
         let ctx = serde_json::json!({"job":"0123456789abcdef","mode":"repair"});
         for signal in [Some("interrupt"), Some("terminate"), None] {
-            let event = serde_json::json!({"diag":{"keep_files":true},"message":"private"});
+            let event = serde_json::json!({"diag":{"keep_files":true,"network_stalls":"1"},"message":"private"});
             let props = merged(ctx.as_object().unwrap(), cancellation_props(&event, signal, Duration::from_secs(12)));
             assert_eq!(props["job"], ctx["job"]);
             assert_eq!(props["outcome"], "cancelled");
             assert_eq!(props["via"], signal.unwrap_or("command"));
             assert_eq!(props["keep_files"], true);
+            assert_eq!(props["network_stalls"], "1");
             assert_eq!(props["duration_bucket"], "5-30s");
             assert!(!props.to_string().contains("private"));
         }

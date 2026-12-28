@@ -277,6 +277,8 @@ pub fn classify_pipeline_error(text: &str) -> (Stage, &'static str) {
         ("chunk CRC mismatch", Stage::Chunk, DECODE),
         ("chunk download exhausted retries", Stage::Chunk, TIMEOUT),
         ("chunk CDN returned HTTP error", Stage::Chunk, SERVER_ERROR),
+        ("chunk CDN request timed out", Stage::Chunk, TIMEOUT),
+        ("chunk CDN body read timed out", Stage::Chunk, TIMEOUT),
         ("chunk CDN request failed", Stage::Chunk, CONNECT),
         ("chunk CDN body read failed", Stage::Chunk, BODY),
         ("chunk task join failed", Stage::Chunk, UNKNOWN),

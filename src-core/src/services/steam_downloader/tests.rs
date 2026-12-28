@@ -204,6 +204,7 @@ mod checkpoint_tests {
                 checkpoint: Some(checkpoint.clone()),
                 manifest_id: "777".into(),
                 trust_checkpoint: true,
+                transfer: Default::default(),
             },
         ).await.unwrap();
         assert_eq!(result.downloaded_bytes, 0);
@@ -323,6 +324,7 @@ mod pipeline_tests {
                 checkpoint: Some(dir.0.join("checkpoint.json")),
                 manifest_id: "fixture".into(),
                 trust_checkpoint: true,
+                transfer: Default::default(),
             },
         )
         .await
@@ -407,6 +409,7 @@ mod pipeline_tests {
             checkpoint: Some(path.clone()),
             manifest_id: "fixture".into(),
             trust_checkpoint: true,
+            transfer: Default::default(),
         };
         let data = || {
             manifest(vec![mapping(
@@ -477,4 +480,76 @@ mod pipeline_tests {
         )
         .is_err());
     }
+}
+
+#[tokio::test]
+async fn parallel_requests_share_one_lookup_per_content_server() {
+    let calls = Arc::new(AtomicU32::new(0));
+    let cache = Arc::new(TokenCache::default());
+    let mut tasks = tokio::task::JoinSet::new();
+    for _ in 0..16 {
+        let calls = calls.clone();
+        let cache = cache.clone();
+        tasks.spawn(async move {
+            get_or_fetch_token(&cache, "one", || async {
+                calls.fetch_add(1, Ordering::SeqCst);
+                tokio::task::yield_now().await;
+                Ok(Some("fixture".to_owned()))
+            }).await
+        });
+    }
+    while let Some(task) = tasks.join_next().await {
+        assert_eq!(task.unwrap().as_deref(), Some("fixture"));
+    }
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let next = get_or_fetch_token(&cache, "two", || async { Ok(None) }).await;
+    assert!(next.is_none());
+}
+
+#[tokio::test]
+async fn partial_traffic_updates_speed_before_a_chunk_can_be_checkpointed() {
+    let transfer = Transfer {
+        stats: Default::default(),
+        http: Client::new(),
+        session: Arc::new(SteamSession::new()),
+        pool: Arc::new(ServerPool::new(vec![], 1)),
+        app_id: 1,
+        depot_id: 2,
+        depot_key: [0; 32],
+        cancel: Arc::default(),
+        pause: Arc::default(),
+        network: Semaphore::new(1),
+        processing: Arc::new(Semaphore::new(1)),
+        token_cache: Default::default(),
+    };
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut state = DownloadState {
+        checkpoint: CheckpointTracker::new(None, "test".into(), 1),
+        status: NativeDownloadProgress {
+            depot_id: 2, total_chunks: 1, total_bytes: 4096,
+            completed_chunks: 0, completed_bytes: 0, network_bytes: 0,
+            skipped_chunks: 0, skipped_bytes: 0, percent: 0.0,
+        },
+        emit: Box::new(move |p| { tx.send(p).unwrap(); }),
+        last_emit: Instant::now(),
+    };
+    transfer.stats.begin(0);
+    transfer.stats.request().received(512);
+    let mut queue = ChunkQueue::default();
+    let (release, ready) = tokio::sync::oneshot::channel();
+    queue.tasks.spawn(async move {
+        ready.await.unwrap();
+        Ok(ChunkOutcome { index: 0, bytes_written: 4096, reserved: 0 })
+    });
+    let poll = queue.collect(&mut state, &transfer);
+    let receive = async {
+        let event = tokio::time::timeout(std::time::Duration::from_secs(4), rx.recv()).await.unwrap().unwrap();
+        assert_eq!((event.network_bytes, event.completed_bytes, event.completed_chunks), (512, 0, 0));
+        transfer.stats.request().received(1024);
+        release.send(()).unwrap();
+    };
+    tokio::join!(poll, receive).0.unwrap();
+    assert_eq!(state.status.network_bytes, 1536);
+    assert_eq!(state.status.completed_bytes, 4096);
+    assert_eq!(state.checkpoint.watermark, 1);
 }

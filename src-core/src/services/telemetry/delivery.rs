@@ -1,20 +1,33 @@
 use super::*;
 
+impl QueuedBatch {
+    pub(super) fn from_origin(origin: &Origin, events: Vec<Event>) -> Self {
+        Self {
+            session_id: origin.session_id.clone(),
+            app_version: origin.app_version.clone(),
+            channel: Some(origin.channel.clone()),
+            frontend: Some(origin.frontend.clone()),
+            package: Some(origin.package.clone()),
+            events,
+        }
+    }
+}
+
 impl Telemetry {
     async fn build_payload(&self, events: &[Event], replay: Option<&QueuedBatch>) -> serde_json::Value {
         let install_id = ensure_installation_id(&self.app_data_dir).await;
         let inner = self.inner.lock().await;
         let (session_id, app_version) = replay
             .map(|batch| (&batch.session_id, &batch.app_version))
-            .unwrap_or((&inner.session_id, &inner.app_version));
+            .unwrap_or((&self.origin.session_id, &self.origin.app_version));
         let mut payload = serde_json::json!({
             "schema_version": SCHEMA_VERSION,
             "installation_id": install_id,
             "session_id": session_id,
             "app_version": app_version,
-            "channel": replay.and_then(|b| b.channel.as_deref()).unwrap_or(&inner.channel),
-            "frontend": replay.and_then(|b| b.frontend.as_deref()).unwrap_or(inner.frontend),
-            "package": package_kind(),
+            "channel": replay.and_then(|b| b.channel.as_deref()).unwrap_or(&self.origin.channel),
+            "frontend": replay.and_then(|b| b.frontend.as_deref()).unwrap_or(&self.origin.frontend),
+            "package": replay.and_then(|b| b.package.as_deref()).unwrap_or(&self.origin.package),
             "locale": inner.locale,
             "os": std::env::consts::OS,
             "arch": std::env::consts::ARCH,
@@ -31,16 +44,7 @@ impl Telemetry {
         if self.send_payload(&payload).await.is_ok() {
             return true;
         }
-        let batch = {
-            let inner = self.inner.lock().await;
-            QueuedBatch {
-                session_id: inner.session_id.clone(),
-                app_version: inner.app_version.clone(),
-                frontend: Some(inner.frontend.to_owned()),
-                channel: Some(inner.channel.clone()),
-                events,
-            }
-        };
+        let batch = QueuedBatch::from_origin(&self.origin, events);
         let _ = self.queue_payload(batch).await;
         false
     }
@@ -97,7 +101,7 @@ impl Telemetry {
         .map_err(|_| ())?
     }
 
-    async fn queue_payload(&self, batch: QueuedBatch) -> Result<(), ()> {
+    pub(super) async fn queue_payload(&self, batch: QueuedBatch) -> Result<(), ()> {
         let mut queued = self.read_queue().await;
         match queued
             .iter_mut()
@@ -112,7 +116,7 @@ impl Telemetry {
 
     pub(super) async fn retry_queue(&self) {
         let mut queued = self.read_queue().await;
-        let terminal = matches!(self.inner.lock().await.frontend, "tui" | "cli");
+        let terminal = matches!(self.origin.frontend.as_str(), "tui" | "cli");
         queued.retain(|batch| !batch.events.is_empty());
         while let Some(batch) = queued.first_mut() {
             let take = batch.events.len().min(REPLAY_BATCH);
@@ -141,6 +145,7 @@ pub(super) fn parse_queue(bytes: &[u8]) -> Vec<QueuedBatch> {
             app_version: String::new(),
             frontend: None,
             channel: None,
+            package: None,
             events,
         }],
         _ => Vec::new(),
@@ -185,6 +190,7 @@ mod tests {
                 app_version: "2.0.1".into(),
                 frontend: Some("cli".into()),
                 channel: Some("stable".into()),
+                package: Some("binary".into()),
                 events: vec![Event::new(kind).with_props(serde_json::json!({"job":"0123456789abcdef"}))],
             })
             .await
@@ -204,6 +210,55 @@ mod tests {
             payload["events"][0]["props"]["job"],
             payload["events"][1]["props"]["job"]
         );
+    }
+
+    #[tokio::test]
+    async fn panic_replay_uses_the_original_session_and_does_not_duplicate_reports() {
+        let root = tempfile::tempdir().unwrap();
+        let tel = Telemetry::new(root.path().into(), "2.0.3".into(), "dev".into(), "gui");
+        let settings = settings_service::Settings {
+            installation_id: "fixture".into(),
+            ..Default::default()
+        };
+        std::fs::write(root.path().join("settings.json"), serde_json::to_vec(&settings).unwrap()).unwrap();
+        let origin = serde_json::json!({
+            "session_id":"previous", "app_version":"2.0.2", "channel":"stable",
+            "frontend":"tui", "package":"binary"
+        });
+        let path = root.path().join(CRASH_FILE);
+        let reports = serde_json::json!([
+            {"origin":origin, "thread":"main", "location":"buffer.rs:251", "message":"invalid index", "ts":1234567890},
+            {"origin":origin, "thread":"worker", "location":"worker.rs:50", "message":"task failed", "ts":1234567880},
+            {"source":"panic", "thread":"main", "location":"old.rs:1", "message":"legacy"}
+        ]);
+        std::fs::write(&path, serde_json::to_vec(&reports).unwrap()).unwrap();
+        if env_consent() != Some(true) {
+            tel.emit(Event::new("app_start")).await;
+            assert!(path.exists());
+            assert!(tel.read_queue().await.is_empty());
+        }
+        tel.stage_crashes().await;
+        tel.stage_crashes().await;
+        assert!(!path.exists());
+        let queued = tel.read_queue().await;
+        assert_eq!(queued.len(), 2);
+        let batch = queued.iter().find(|b| b.session_id == "previous").unwrap();
+        let payload = tel.build_payload(&batch.events, Some(batch)).await;
+        assert_eq!(payload["installation_id"], "fixture");
+        assert_eq!(payload["session_id"], "previous");
+        assert_eq!(payload["app_version"], "2.0.2");
+        assert_eq!(payload["channel"], "stable");
+        assert_eq!(payload["frontend"], "tui");
+        assert_eq!(payload["package"], "binary");
+        assert_eq!(payload["replay"], true);
+        assert_eq!(batch.events.len(), 2);
+        let crash = batch.events.iter().find(|e| e.kind == "crash").unwrap();
+        assert_eq!(crash.ts, 1234567890);
+        assert_eq!(crash.props["location"], "buffer.rs:251");
+        assert!(batch.events.iter().any(|e| e.kind == "worker_panic"));
+        let legacy = queued.iter().find(|b| b.session_id == tel.origin.session_id).unwrap();
+        assert_eq!(legacy.events.len(), 1);
+        assert_eq!(legacy.events[0].kind, "legacy_panic");
     }
 
     #[test]

@@ -211,6 +211,7 @@
     "runningDdm": "DepotDownloader läuft {current}/{total} (Depot {depotId})…",
     "runningNativeStart": "Starte Download (0/{total})…",
     "runningNative": "Lade Depot {current}/{total} (Depot {depotId})…",
+    "waitingProgress": "Warte auf Fortschritt…",
     "largeFile": "⏳ Große Datei wird geladen…",
     "calculating": "wird berechnet…",
     "remaining": "noch ~{time}",
@@ -268,6 +269,13 @@
   },
   "modals": {
     "cancel": {
+      "reason": "Grund senden (optional)",
+      "skipReason": "Keine Angabe",
+      "slow": "Zu langsam",
+      "stalled": "Kein Fortschritt",
+      "selection": "Falsche Dateien ausgewählt",
+      "later": "Ich mache später weiter",
+      "other": "Anderer Grund",
       "title": "Download abbrechen?",
       "body": "Bist du sicher? Alle bereits heruntergeladenen Dateien für diese App-ID werden <strong>endgültig gelöscht</strong>.",
       "bodyKeep": "Bist du sicher? Bereits heruntergeladene Dateien <strong>bleiben auf der Platte</strong>, damit du den Download später fortsetzen kannst.",

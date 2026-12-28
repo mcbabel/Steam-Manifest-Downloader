@@ -93,7 +93,7 @@ fn default_use_native_downloader() -> bool {
 }
 
 fn default_cancel_keep_files() -> bool {
-    false
+    true
 }
 
 fn default_download_location() -> String {
@@ -274,6 +274,14 @@ pub async fn save_settings(app_data_dir: &Path, settings: &Settings) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancellation_keeps_partial_files_by_default_and_respects_existing_preferences() {
+        assert!(Settings::default().cancel_keep_files);
+        assert!(serde_json::from_str::<Settings>("{}").unwrap().cancel_keep_files);
+        let explicit: Settings = serde_json::from_str(r#"{"cancel_keep_files":false}"#).unwrap();
+        assert!(!explicit.cancel_keep_files);
+    }
 
     #[test]
     fn auto_selection_defaults_on_without_enabling_auto_start_or_overwriting_opt_out() {

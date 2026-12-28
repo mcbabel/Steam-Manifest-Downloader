@@ -10,8 +10,17 @@ use crate::tr;
 const SHUTDOWN_DELAY_SECONDS: u32 = 60;
 
 pub fn show_cancel_modal(app: &mut App) {
-    app.tasks.call("get_settings", Value::Null, |app, settings: Result<Value, String>| {
-        let keep = settings.map(|s| s["cancel_keep_files"].as_bool().unwrap_or(false)).unwrap_or(false);
+    let Some(job) = app.state.job_id.clone() else { return };
+    app.tasks.call("get_settings", Value::Null, move |app, settings: Result<Value, String>| {
+        if app.state.job_id.as_ref() != Some(&job) {
+            return;
+        }
+        let settings = settings.unwrap_or_default();
+        let keep = settings["cancel_keep_files"] != false
+            || matches!(app.state.dl_context.as_ref().and_then(|v| v["mode"].as_str()), Some("update" | "repair"));
+        let enabled = smd_core::services::telemetry::env_consent().unwrap_or(settings["telemetry_consent"] == "accepted");
+        app.ui.set_hidden("cancel-reason", !enabled);
+        app.ui.set_value("cancel-reason", "");
         let body = if keep { "modals.cancel.bodyKeep" } else { "modals.cancel.body" };
         app.ui.set_html_with(&app.i18n, "cancel-modal-body", move |i18n| tr!(i18n, body));
         let yes = if keep { "modals.cancel.yesKeep" } else { "modals.cancel.yes" };
@@ -22,6 +31,9 @@ pub fn show_cancel_modal(app: &mut App) {
 
 pub fn hide_cancel_modal(app: &mut App) {
     app.ui.hide("cancel-modal");
+    if app.state.open_select.as_deref() == Some("cancel-reason") {
+        app.state.open_select = None;
+    }
 }
 
 pub fn toggle_pause_download(app: &mut App) {
@@ -32,6 +44,9 @@ pub fn toggle_pause_download(app: &mut App) {
             return;
         }
         app.state.paused = will_pause;
+        app.state.speed.byte_samples.clear();
+        app.state.speed.last_update = Some(std::time::Instant::now());
+        app.ui.hide("download-speed-info");
         let engine = app.state.current_engine.clone().unwrap_or_else(|| "native".to_string());
         app.emit_event("download_paused", json!({ "paused": will_pause, "engine": engine }));
         let percent = app.state.taskbar.percent.map(f64::from);
@@ -44,6 +59,10 @@ pub fn toggle_pause_download(app: &mut App) {
 }
 
 pub fn cancel_download(app: &mut App) {
+    let reason = app.ui.value("cancel-reason");
+    app.state.cancel_reason = smd_core::services::telemetry::CANCEL_REASONS[1..].iter()
+        .find(|(key, _, _)| *key == reason && !app.ui.hidden("cancel-reason"))
+        .map(|(key, _, _)| *key);
     hide_cancel_modal(app);
     let Some(job) = app.state.job_id.clone() else { return };
     app.ui.set_disabled("btn-cancel", true);

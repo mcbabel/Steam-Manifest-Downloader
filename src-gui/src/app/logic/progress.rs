@@ -77,6 +77,7 @@ pub fn init_progress_ui(app: &mut App, depots: &[Value]) {
     app.ui.set_disabled("btn-cancel", false);
     app.ui.set_html_with(&app.i18n, "btn-cancel", |i18n| format!("{} <span>{}</span>", icon(ICON_X), escape_html(i18n.t("progress.cancel"))));
     app.state.paused = false;
+    app.state.cancel_reason = None;
     app.state.last_skipped_shown = 0;
     reset_taskbar_progress(app);
     set_taskbar_progress(app, Some(0.0));
@@ -627,10 +628,11 @@ fn handle_cancelled(app: &mut App, msg: &Value) {
     };
     let line = cancelled.clone();
     append_terminal_text(app, "error", move |i18n| format!("\n{}", line(i18n)));
-    let props = telemetry::merged([
+    let mut props = telemetry::merged([
         json!({ "success": false }),
         telemetry::job_context(app),
         json!({
+            "via": "button",
             "outcome": "cancelled",
             "depots_total": app.state.dl_depot_count.unwrap_or(0),
             "last_stage": app.state.dl_stage.clone().unwrap_or_else(|| "unknown".to_string()),
@@ -639,6 +641,9 @@ fn handle_cancelled(app: &mut App, msg: &Value) {
         }),
         msg["diag"].clone(),
     ]);
+    if let Some(reason) = app.state.cancel_reason.take() {
+        props["cancel_reason"] = json!(reason);
+    }
     app.emit_event("download_completed", props);
     show_completion(app, false, cancelled);
     cleanup_progress_listener(app);
@@ -696,6 +701,7 @@ pub fn append_terminal_text(app: &mut App, kind: &'static str, text: impl Fn(&I1
 pub fn show_completion(app: &mut App, success: bool, message: impl Fn(&I18n) -> String + 'static) {
     reset_taskbar_progress(app);
     app.state.job_id = None;
+    download_control::hide_cancel_modal(app);
     app.ui.set_classes("completion-message", &["completion-message", if success { "completion-message--success" } else { "completion-message--error" }]);
     app.ui.set_text_with(&app.i18n, "completion-message", message);
     let message = app.ui.text("completion-message").unwrap_or_default().to_string();
@@ -935,14 +941,14 @@ pub fn fill(app: &mut App, id: &'static str, dom: &mut Dom<'_>) -> bool {
 }
 
 pub fn frame(app: &mut App, ctx: &egui::Context) {
-    if !app.state.speed.stale {
+    if !app.state.speed.stale || app.state.paused {
         return;
     }
     ctx.request_repaint_after(std::time::Duration::from_secs(1));
     let Some(last) = app.state.speed.last_update else { return };
     let waiting = last.elapsed().as_secs_f64();
     if waiting > 5.0 {
-        let (speed, eta) = (t!(app, "progress.largeFile"), t!(app, "progress.waitingFor", time = format_elapsed(waiting)));
+        let (speed, eta) = (t!(app, "progress.waitingProgress"), t!(app, "progress.waitingFor", time = format_elapsed(waiting)));
         show_speed(app, speed, eta);
     }
 }

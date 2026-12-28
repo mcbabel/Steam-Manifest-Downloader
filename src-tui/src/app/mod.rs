@@ -92,6 +92,7 @@ pub struct App {
     pub hist: HistoryState,
     pub set: SettingsPage,
     pub modal: Option<Modal>,
+    modal_scroll: u16,
     modal_queue: std::collections::VecDeque<Modal>,
 
     pub focus: Option<Fid>,
@@ -136,8 +137,8 @@ impl App {
         let channel = option_env!("SMD_BUILD_CHANNEL")
             .unwrap_or("dev-local")
             .to_string();
-        smd_core::services::telemetry::install_crash_hook(data_dir.clone());
         let telemetry = Telemetry::new(data_dir.clone(), VERSION.to_string(), channel, "tui");
+        telemetry.install_crash_hook();
         telemetry.set_focused(true).await;
         tokio::spawn(telemetry.clone().run_background_flush());
         let (telemetry_events, mut pending) = unbounded_channel();
@@ -170,6 +171,7 @@ impl App {
             hist: HistoryState::new(),
             set,
             modal: None,
+            modal_scroll: 0,
             modal_queue: Default::default(),
             focus: None,
             hover: None,
@@ -421,6 +423,7 @@ impl App {
 
     pub fn queue_modal(&mut self, m: Modal) {
         if self.modal.is_none() {
+            self.modal_scroll = 0;
             self.modal = Some(m);
             self.focus = None;
         } else {
@@ -432,11 +435,13 @@ impl App {
         if let Some(open) = self.modal.take() {
             self.modal_queue.push_front(open);
         }
+        self.modal_scroll = 0;
         self.modal = Some(m);
         self.focus = None;
     }
 
     pub fn close_modal(&mut self) {
+        self.modal_scroll = 0;
         self.modal = self.modal_queue.pop_front();
         self.focus = None;
     }

@@ -83,6 +83,7 @@ pub struct State {
     pub dl_source_count: Option<usize>,
     pub dl_had_mh_key: bool,
     pub dl_context: Option<Value>,
+    pub cancel_reason: Option<&'static str>,
     pub dl_started_at: Option<std::time::Instant>,
     pub dl_stage: Option<String>,
     pub dl_depot_count: Option<usize>,

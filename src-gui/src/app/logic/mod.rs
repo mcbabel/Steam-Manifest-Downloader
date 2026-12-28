@@ -121,7 +121,7 @@ pub(crate) fn click(app: &mut App, id: &str) -> bool {
 }
 
 pub(crate) fn changed(app: &mut App, id: &str) -> bool {
-    select::changed(app, id) || shortcuts::changed(app, id) || account::changed(app, id) || emulator::changed(app, id) || settings::changed(app, id) || history::changed(app, id) || bug_report::changed(app, id)
+    id == "cancel-reason" || select::changed(app, id) || shortcuts::changed(app, id) || account::changed(app, id) || emulator::changed(app, id) || settings::changed(app, id) || history::changed(app, id) || bug_report::changed(app, id)
 }
 
 pub(crate) fn input(app: &mut App, id: &str) -> bool {

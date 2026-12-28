@@ -48,6 +48,7 @@ pub mod manifest_code_provider;
 pub mod remote;
 pub mod debug_log;
 pub mod diag;
+pub mod transfer_stats;
 pub mod events;
 
 use std::collections::HashMap;
@@ -71,6 +72,7 @@ pub struct JobInfo {
     pub depot_dirs: Vec<String>,
     pub cancel_flag: Arc<AtomicBool>,
     pub pause_flag: Arc<AtomicBool>,
+    pub transfer: transfer_stats::TransferStats,
     pub config_snapshot: Option<serde_json::Value>,
     pub started_at: Option<String>,
     pub game_name: Option<String>,

@@ -6136,6 +6136,11 @@ textarea.bug-report__input {
   right: auto;
 }
 
+#cancel-modal .select-picker__menu {
+  top: auto;
+  bottom: calc(100% + 0.35rem);
+}
+
 .select-picker__native {
   display: none;
 }

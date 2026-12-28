@@ -11,6 +11,7 @@ use ratatui::widgets::{Sparkline, Widget};
 use serde_json::Value;
 use smd_core::services::followup::PendingFollowup;
 use smd_core::services::history::HistoryEntry;
+use smd_core::services::telemetry::CANCEL_REASONS;
 
 use super::action::{Action, ListId, Page, ScrollTarget, Step};
 use super::state::{DepotState, Finished, LogKind, LogLine, Wizard};
@@ -512,7 +513,7 @@ impl App {
         }
         let idle = p.last_update.elapsed();
         if idle > Duration::from_secs(5) {
-            p.speed = Some(t("tui.progress.largeFile"));
+            p.speed = Some(t("progress.waitingProgress"));
             p.eta = Some(tf(
                 "tui.progress.waiting",
                 &[("time", &format_elapsed(idle.as_secs()))],
@@ -627,7 +628,12 @@ impl App {
                 if self.wiz.job_id.is_none() || !self.download_active() {
                     return true;
                 }
-                let keep = self.settings.cancel_keep_files;
+                let keep = self.settings.cancel_keep_files || self.dl_context.lock().is_ok_and(|context| {
+                    matches!(context.as_ref().and_then(|c| c.get("mode")?.as_str()), Some("update" | "repair"))
+                });
+                let ask = smd_core::services::telemetry::env_consent().unwrap_or(
+                    self.settings.telemetry_consent == smd_core::services::settings::TelemetryConsent::Accepted,
+                );
                 self.queue_modal(Modal::confirm(
                     t("modals.cancel.title"),
                     t(if keep {
@@ -642,10 +648,21 @@ impl App {
                     }),
                     t("modals.cancel.no"),
                     true,
-                    Action::CancelConfirmed,
+                    Action::CancelConfirmed(ask.then_some(0)),
                 ));
             }
-            Action::CancelConfirmed => {
+            Action::NextCancelReason => {
+                if let Some(Modal::Confirm(c)) = self.modal.as_mut() {
+                    if let Action::CancelConfirmed(Some(index)) = &mut c.on_yes {
+                        *index = (*index + 1) % CANCEL_REASONS.len();
+                    }
+                }
+            }
+            Action::CancelConfirmed(choice) => {
+                if let Some(p) = self.wiz.progress.as_mut() {
+                    p.cancel_reason = choice.and_then(|i| CANCEL_REASONS.get(i))
+                        .map(|r| r.0).filter(|r| !r.is_empty());
+                }
                 self.close_modal();
                 self.cancel_download();
             }
@@ -703,6 +720,10 @@ impl App {
                     app.emit("download_paused", Some(serde_json::json!({ "paused": pause, "engine": "native" })));
                     if let Some(p) = app.wiz.progress.as_mut() {
                         p.paused = pause;
+                        p.byte_samples.clear();
+                        p.percent_samples.clear();
+                        p.speed = None;
+                        p.eta = None;
                         p.last_update = Instant::now();
                     }
                     app.log(

@@ -362,14 +362,17 @@ impl App {
             p.eta = None;
         }
         self.log(LogKind::Error, format!("\n{}", text));
-        self.emit(
-            "download_completed",
-            Some(serde_json::json!({
-                "success": false, "outcome": "cancelled", "via": "button",
-                "keep_files": msg["diag"]["keep_files"].as_bool(),
-                "duration_bucket": self.wiz.progress.as_ref().map(|p| smd_core::services::diag::duration_bucket(p.started.elapsed().as_secs())),
-            })),
-        );
+        let mut props = msg["diag"].as_object().cloned().unwrap_or_default();
+        props.insert("success".into(), false.into());
+        props.insert("outcome".into(), "cancelled".into());
+        props.insert("via".into(), "button".into());
+        if let Some(p) = self.wiz.progress.as_mut() {
+            props.insert("duration_bucket".into(), smd_core::services::diag::duration_bucket(p.started.elapsed().as_secs()).into());
+            if let Some(reason) = p.cancel_reason.take() {
+                props.insert("cancel_reason".into(), reason.into());
+            }
+        }
+        self.emit("download_completed", Some(Value::Object(props)));
         self.finish_download(false, text);
         self.queue_after(crate::app::queue::QueueOutcome::Cancelled);
     }

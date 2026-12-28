@@ -832,3 +832,89 @@ async fn steam_selection_respects_package_membership_and_later_manual_changes() 
     }
     assert!(app.state.selected_depots.is_empty());
 }
+
+#[tokio::test]
+async fn cancel_reason_is_optional_and_stays_with_the_cancelled_job() {
+    #[derive(Default)]
+    struct Capture(std::sync::Mutex<Vec<Value>>);
+    impl Backend for Capture {
+        fn invoke(&self, name: &str, args: Value) -> BoxFuture<Reply> {
+            if name == "emit_telemetry_event" && args["kind"] == "download_completed" {
+                self.0.lock().unwrap().push(args["props"].clone());
+            }
+            Box::pin(std::future::pending())
+        }
+    }
+
+    let ctx = Context::default();
+    let backend = Arc::new(Capture::default());
+    let mut app = app_with_backend(&ctx, backend.clone());
+    app.record_layout = true;
+    for choice in [Some("stalled"), Some(""), None] {
+        app.state.job_id = Some("fixture".into());
+        app.state.dl_nonce = Some("0123456789abcdef".into());
+        logic::progress::init_progress_ui(&mut app, &[]);
+        logic::progress::connect_progress_listener(&mut app);
+        app.ui.show("cancel-modal");
+        app.ui.set_hidden("cancel-reason", choice.is_none());
+        app.ui.set_value("cancel-reason", choice.unwrap_or("other"));
+        for _ in 0..6 {
+            frame_at(&ctx, &mut app, 800.0, 600.0);
+        }
+        let yes = app.rects["btn-cancel-yes"];
+        let no = app.rects["btn-cancel-no"];
+        assert!(yes.bottom() <= 600.0 && !yes.intersects(no));
+        if choice.is_some() {
+            let field = app.rects["cancel-reason"];
+            assert!(field.is_positive() && field.bottom() <= yes.top() + 1.0, "{field:?} {yes:?}");
+        }
+        logic::download_control::cancel_download(&mut app);
+        logic::progress::handle_progress_message(&mut app, json!({
+            "type":"cancelled", "jobId":"fixture", "step":"cancelled_kept",
+            "diag":{"outcome":"cancelled","network_stalls":"1","keep_files":true}
+        }));
+        tokio::task::yield_now().await;
+        let event = backend.0.lock().unwrap().pop().unwrap();
+        assert_eq!(event["job"], "0123456789abcdef");
+        assert_eq!(event["cancel_reason"].as_str(), choice.filter(|s| !s.is_empty()));
+        assert_eq!(event["network_stalls"], "1");
+        assert_eq!(event["keep_files"], true);
+    }
+}
+
+#[tokio::test]
+async fn cancellation_picker_is_usable_in_a_compact_window() {
+    let ctx = Context::default();
+    let mut app = app(&ctx);
+    app.record_layout = true;
+    app.ui.show("cancel-modal");
+    app.ui.show("cancel-reason");
+    let draw = |app: &mut App, events| {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(640.0, 480.0))),
+            time: Some(ctx.cumulative_frame_nr() as f64 / 60.0),
+            events,
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| app.ui(ui)).textures_delta.clear();
+    };
+    let click = |app: &mut App, pos: egui::Pos2| {
+        for pressed in [true, false] {
+            draw(app, vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton {
+                pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default(),
+            }]);
+        }
+    };
+    for _ in 0..8 { draw(&mut app, vec![]); }
+    let field = app.rects["cancel-reason"];
+    click(&mut app, field.center());
+    for _ in 0..5 { draw(&mut app, vec![]); }
+    assert_eq!(app.state.open_select.as_deref(), Some("cancel-reason"));
+    let items = app.layout.iter().filter(|r| r.path.contains("li.history-sort__option") && r.rect.height() > 25.0).map(|r| r.rect).collect::<Vec<_>>();
+    assert_eq!(items.len(), 6, "{items:?}");
+    assert!(items[0].top() >= 0.0 && items.last().unwrap().bottom() <= field.top(), "{items:?} {field:?}");
+    click(&mut app, items[2].center());
+    assert_eq!(app.ui.value("cancel-reason"), "stalled");
+    assert!(!app.ui.hidden("cancel-modal"));
+    assert!(app.state.open_select.is_none());
+}
