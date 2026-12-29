@@ -43,10 +43,12 @@ pub fn parse_speed_limit(input: &str) -> Result<Option<u64>, String> {
 #[derive(Default)]
 struct Pacer {
     next_slot: Option<Instant>,
+    rate: u64,
 }
 
 impl Pacer {
     fn reserve(&mut self, now: Instant, bytes: u64, bytes_per_sec: u64) -> Instant {
+        self.rate = bytes_per_sec;
         let start = match self.next_slot {
             Some(slot) if slot > now => slot,
             _ => now,
@@ -86,26 +88,48 @@ pub fn current_limit() -> Option<u64> {
 }
 
 pub async fn throttle(bytes: u64, cancel: &AtomicBool) -> Result<(), String> {
-    if bytes == 0 {
-        return Ok(());
-    }
-    'reserve: loop {
-        let Some(rate) = current_limit() else {
+    throttle_active(bytes, cancel, &AtomicBool::new(false)).await
+}
+
+pub(crate) async fn throttle_active(bytes: u64, cancel: &AtomicBool, pause: &AtomicBool) -> Result<(), String> {
+    let tick = Duration::from_millis(100);
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("cancelled".into());
+        }
+        if pause.load(Ordering::Relaxed) {
+            tokio::time::sleep(tick).await;
+            continue;
+        }
+        if bytes == 0 || current_limit().is_none() {
             return Ok(());
-        };
-        let start = limiter().pacer.lock().await.reserve(Instant::now(), bytes, rate);
-        loop {
-            if cancel.load(Ordering::SeqCst) {
-                return Err("cancelled".to_string());
+        }
+        let turn = limiter().pacer.lock();
+        tokio::pin!(turn);
+        let mut pacer = loop {
+            tokio::select! {
+                guard = &mut turn => break guard,
+                _ = tokio::time::sleep(tick) => {
+                    if cancel.load(Ordering::Relaxed) {
+                        return Err("cancelled".into());
+                    }
+                }
             }
-            if current_limit() != Some(rate) {
-                continue 'reserve;
+        };
+        while let Some(rate) = current_limit() {
+            if cancel.load(Ordering::Relaxed) || pause.load(Ordering::Relaxed) {
+                break;
+            }
+            if pacer.rate != rate {
+                pacer.next_slot = None;
             }
             let now = Instant::now();
-            if now >= start {
+            let wait = pacer.next_slot.unwrap_or(now).saturating_duration_since(now);
+            if wait.is_zero() {
+                pacer.reserve(now, bytes, rate);
                 return Ok(());
             }
-            tokio::time::sleep((start - now).min(Duration::from_millis(200))).await;
+            tokio::time::sleep(wait.min(tick)).await;
         }
     }
 }
@@ -184,11 +208,33 @@ mod tests {
         assert!(started.elapsed() < Duration::from_millis(50));
 
         set_limit(Some(1));
-        cancel.store(true, Ordering::SeqCst);
+        throttle(60, &cancel).await.unwrap();
+        let original_slot = limiter().pacer.lock().await.next_slot;
+        let waiting = throttle(60, &cancel);
+        let cancelling = async {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            cancel.store(true, Ordering::SeqCst);
+        };
+        let (result, _) = tokio::join!(waiting, cancelling);
+        assert!(result.is_err());
+        assert_eq!(limiter().pacer.lock().await.next_slot, original_slot);
         let started = Instant::now();
         assert!(throttle(1_000_000, &cancel).await.is_err());
         assert!(started.elapsed() < Duration::from_millis(50));
         set_limit(None);
+    }
+
+    #[tokio::test]
+    async fn pause_blocks_even_an_already_queued_chunk_and_allows_cancellation() {
+        let cancel = AtomicBool::new(false);
+        let pause = AtomicBool::new(true);
+        let waiting = throttle_active(1024, &cancel, &pause);
+        let stop = async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            cancel.store(true, Ordering::SeqCst);
+        };
+        let (result, _) = tokio::join!(waiting, stop);
+        assert_eq!(result.unwrap_err(), "cancelled");
     }
 
     #[test]

@@ -38,7 +38,7 @@
    "name": "Changelog",
    "url": "https://smd.mcbabel.de/changelog/",
    "inLanguage": "en",
-   "dateModified": "2026-12-21",
+   "dateModified": "2026-12-29",
    "about": {
     "@id": "https://smd.mcbabel.de/#app"
    },
@@ -134,7 +134,7 @@
         <span class="ln ln-3">every change, newest first</span>
       </h1>
 
-      <p class="lead hero__deck">Version 2.0.3 lets you resume interrupted downloads from History after a power loss. It also uses Steam package data to avoid selecting depots from different editions together.</p>
+      <p class="lead hero__deck">Version 2.0.3 fixes a slowdown that could make native downloads repeatedly reconnect to Steam. You can also resume interrupted downloads from <strong>History</strong> after a power loss or an unexpected shutdown.</p>
 
       <nav class="hero__cta" aria-label="Jump to a version">
         <a class="btn btn--ghost btn--sm" href="#v203">2.0.3</a>
@@ -193,43 +193,67 @@
           <ul class="log">
             <li>
               <span class="tag tag--add">Added</span>
-              <p class="log__d">After a power loss or unexpected shutdown, open <strong>History</strong> to resume a native download. SMD saves the destination, depot selection and folder layout locally before the download starts.</p>
+              <p class="log__d"><strong>Download recovery.</strong> SMD saves your destination, depot selection and folder layout locally before a native download starts. Keep the game folder and any imported manifest files. After a power loss, choose <strong>Check Everything</strong> when you resume.</p>
             </li>
             <li>
               <span class="tag tag--add">Added</span>
-              <p class="log__d">When Steam packages disagree about comparable depots, SMD marks them for review and pauses automatic start. You can select them manually.</p>
+              <p class="log__d"><strong>Package review.</strong> If Steam packages disagree about which base game files belong together, SMD flags the affected depots and waits for your selection before starting.</p>
+            </li>
+            <li>
+              <span class="tag tag--add">Added</span>
+              <p class="log__d"><strong>Optional cancellation feedback.</strong> With statistics enabled, you can pick a reason when cancelling in the desktop app or interactive terminal. Leave <strong>No reason</strong> selected to skip it.</p>
             </li>
             <li>
               <span class="tag tag--chg">Changed</span>
-              <p class="log__d"><strong>Like Steam</strong> is on by default for new profiles. Existing preferences are preserved. Automatic download start and DLC selection remain off by default.</p>
+              <p class="log__d">New profiles keep partial files when you cancel. To continue, open <strong>History</strong> and choose <strong>Resume</strong>. Existing profiles keep their saved preference.</p>
             </li>
             <li>
               <span class="tag tag--chg">Changed</span>
-              <p class="log__d">The terminal reads supplied key files before recommending depots. If it cannot choose, run <code class="log__command">--list</code> to review the options. Use <code class="log__command">--depots</code> to pick the IDs you want.</p>
+              <p class="log__d"><strong>Like Steam</strong> is on by default for new profiles. It selects depots for your platform and language and puts them in one game folder. DLC and automatic download start remain off by default.</p>
             </li>
             <li>
               <span class="tag tag--chg">Changed</span>
-              <p class="log__d">Stopping a container with <code class="log__command">docker stop</code> preserves partial downloads. Pressing <code class="log__command">Ctrl+C</code> still follows your cancellation setting.</p>
+              <p class="log__d">The terminal checks supplied key files before recommending depots. Use <code class="log__command">--list</code> to review the available depots and <code class="log__command">--depots</code> to choose them manually.</p>
             </li>
             <li>
               <span class="tag tag--chg">Changed</span>
-              <p class="log__d">The desktop app and terminal can show time estimates longer than 24 hours. The desktop app also translates the time remaining and the initial estimate message.</p>
+              <p class="log__d">Stopping a container with <code class="log__command">docker stop</code> preserves partial files. Pressing <code class="log__command">Ctrl+C</code> follows your cancellation setting.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">The speed display updates as data arrives, even before a large chunk finishes. Time estimates can exceed 24 hours, and the desktop app shows the remaining time in your selected language.</p>
+            </li>
+            <li>
+              <span class="tag tag--chg">Changed</span>
+              <p class="log__d">Opt-in diagnostics now distinguish network stalls from pauses and report speed ranges, retries and timeouts. Crash reports retain the original session and app version. Recovered graphics errors are counted separately.</p>
             </li>
             <li>
               <span class="tag tag--fix">Fixed</span>
-              <p class="log__d">Automatic selection checks the Steam Store packages for your region to avoid combining different editions. Platform, language and DLC choices are handled separately.</p>
+              <p class="log__d">Parallel downloads from the same content server now share a token lookup for each depot. When a SteamCache server has no optional token, SMD keeps the connection open. This fixes a slowdown that could affect every chunk in a download. <span class="log__by">Reported and fixed with <a href="https://github.com/deam411">@deam411</a> in <a href="https://github.com/MCbabel/Steam-Manifest-Downloader/issues/150">#150</a> and <a href="https://github.com/MCbabel/Steam-Manifest-Downloader/pull/151">#151</a></span></p>
             </li>
             <li>
               <span class="tag tag--fix">Fixed</span>
-              <p class="log__d">Repeated depot IDs are counted once. Shared installers and excluded DLC no longer influence the platform recommendation for the base game.</p>
+              <p class="log__d">The native downloader retries a chunk request after 15 seconds without incoming data. A slow transfer that is still receiving data can continue past the old one-minute limit.</p>
             </li>
             <li>
               <span class="tag tag--fix">Fixed</span>
-              <p class="log__d">A late recommendation no longer overwrites a manual change to the depot selection. If Steam cannot supply DLC names, SMD keeps the available base game metadata.</p>
+              <p class="log__d">On Windows, the app can switch to OpenGL if the graphics device fails while preparing a frame. The download stays active and the window keeps your input.</p>
             </li>
             <li>
               <span class="tag tag--fix">Fixed</span>
-              <p class="log__d">Resuming a download keeps its history entry until a replacement is ready. Opening another copy of SMD leaves active downloads alone.</p>
+              <p class="log__d">In small terminal windows, long prompts scroll while the action buttons stay visible. This fixes a first-launch crash in the privacy dialog.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">Automatic selection uses Steam package data to avoid mixing editions of a game. Duplicate depot IDs count once, and shared installers and excluded DLC no longer influence the platform choice.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">Late recommendations respect manual selections. If Steam cannot supply DLC names, SMD keeps the base game information.</p>
+            </li>
+            <li>
+              <span class="tag tag--fix">Fixed</span>
+              <p class="log__d">Resuming a download keeps its previous history entry until a replacement is ready. Opening another copy of SMD leaves active downloads alone.</p>
             </li>
           </ul>
         </article>

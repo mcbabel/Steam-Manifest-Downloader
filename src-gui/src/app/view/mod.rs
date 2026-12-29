@@ -499,6 +499,8 @@ pub fn declare(ui: &mut UiState) {
     ui.declare("cancel-modal", &["modal", "hidden"]);
     ui.declare("cancel-modal-title", &["modal__title"]);
     ui.declare("cancel-modal-body", &["modal__text"]);
+    ui.declare("cancel-reason", &["hidden"]);
+    ui.declare_input("cancel-reason", "select", "");
     ui.declare("btn-cancel-no", &["btn", "btn--outline"]);
     ui.declare("btn-cancel-yes", &["btn", "btn--danger"]);
     ui.declare("shutdown-modal", &["modal", "hidden"]);

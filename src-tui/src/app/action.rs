@@ -160,7 +160,8 @@ pub enum Action {
 
     PauseResume,
     AskCancel,
-    CancelConfirmed,
+    CancelConfirmed(Option<usize>),
+    NextCancelReason,
     ProgressNext,
     Advice(&'static str, &'static str),
     Home,

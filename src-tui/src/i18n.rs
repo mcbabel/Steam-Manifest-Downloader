@@ -87,9 +87,8 @@ fn lookup<'a>(root: &'a Value, key: &str) -> Option<&'a str> {
     node.as_str()
 }
 
-fn raw(key: &str) -> Option<&'static str> {
+fn raw(lang: &str, key: &str) -> Option<&'static str> {
     let t = tables();
-    let lang = language();
     let order = [
         t.tui.get(lang),
         t.gui.get(lang),
@@ -103,7 +102,11 @@ fn raw(key: &str) -> Option<&'static str> {
 }
 
 pub fn t(key: &str) -> String {
-    match raw(key) {
+    translate(language(), key)
+}
+
+pub fn translate(lang: &str, key: &str) -> String {
+    match raw(lang, key) {
         Some(s) => strip_html(s),
         None => key.to_string(),
     }
@@ -227,7 +230,7 @@ pub fn localize_error(text: &str) -> String {
 
 pub fn event_text(msg: &Value) -> String {
     if let Some(key) = msg.get("key").and_then(|k| k.as_str()) {
-        if let Some(template) = raw(key) {
+        if let Some(template) = raw(language(), key) {
             let mut out = strip_html(template);
             if let Some(params) = msg.get("params").and_then(|p| p.as_object()) {
                 for (name, value) in params {

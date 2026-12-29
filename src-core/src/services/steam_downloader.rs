@@ -20,7 +20,7 @@ use crate::services::steam_chunks::decode_chunk_in_place;
 use crate::services::steam_manifest::{decode_manifest, DecodedManifest};
 use crate::services::steam_session::{
     discover_cdn_servers, fetch_cdn_auth_token, fetch_manifest_request_code, CdnServer,
-    SteamSession,
+    CdnTokenError, CdnTokenResult, SteamSession,
 };
 
 const CHUNK_RETRY_COUNT: usize = 8;
@@ -60,6 +60,7 @@ pub struct ResumeOptions {
     pub checkpoint: Option<PathBuf>,
     pub manifest_id: String,
     pub trust_checkpoint: bool,
+    pub transfer: super::transfer_stats::TransferStats,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -169,7 +170,7 @@ pub async fn download_depot_native(
 
     let manifest = fetch_manifest_with_fallback(
         &http,
-        &pool.servers,
+        &pool,
         session.clone(),
         app_id,
         depot_id,
@@ -304,7 +305,12 @@ async fn download_chunks_from_manifest(
         2 | 3 => 4,
         n => n,
     };
+    let stats = resume.transfer;
+    if state.status.completed_chunks < total_chunks {
+        stats.begin(state.status.completed_bytes.saturating_mul(100) / plan.total_bytes.max(1));
+    }
     let transfer = Arc::new(Transfer {
+        stats,
         http,
         session,
         pool,
@@ -315,7 +321,6 @@ async fn download_chunks_from_manifest(
         pause,
         network: Semaphore::new(network_limit),
         processing: Arc::new(Semaphore::new(processors)),
-        token_cache: Mutex::new(HashMap::new()),
     });
     let mut queue = ChunkQueue::default();
     let result = tokio::select! {
@@ -326,6 +331,7 @@ async fn download_chunks_from_manifest(
             }
         } => Err("cancelled".into()),
     };
+    transfer.stats.end();
     if let Err(e) = result {
         queue.tasks.shutdown().await;
         let _idle = transfer.processing.acquire_many(processors as u32).await;
@@ -358,6 +364,7 @@ async fn download_chunks_from_manifest(
 }
 
 struct Transfer {
+    stats: super::transfer_stats::TransferStats,
     http: Client,
     session: Arc<SteamSession>,
     pool: Arc<ServerPool>,
@@ -368,7 +375,6 @@ struct Transfer {
     pause: Arc<AtomicBool>,
     network: Semaphore,
     processing: Arc<Semaphore>,
-    token_cache: Mutex<HashMap<String, Option<String>>>,
 }
 
 #[derive(Default)]
@@ -435,20 +441,30 @@ struct ChunkQueue {
 struct ChunkOutcome {
     index: usize,
     bytes_written: u64,
-    network_bytes: u64,
     reserved: u64,
 }
 
 impl ChunkQueue {
-    async fn collect(&mut self, state: &mut DownloadState) -> Result<(), String> {
-        if let Some(joined) = self.tasks.join_next().await {
+    async fn collect(&mut self, state: &mut DownloadState, transfer: &Transfer) -> Result<(), String> {
+        let joined = loop {
+            match tokio::time::timeout(std::time::Duration::from_secs(1), self.tasks.join_next()).await {
+                Ok(task) => break task,
+                Err(_) if !transfer.pause.load(Ordering::Relaxed) => {
+                    let bytes = transfer.stats.depot_bytes();
+                    if bytes > state.status.network_bytes {
+                        state.status.network_bytes = bytes;
+                        state.report(false);
+                    }
+                }
+                Err(_) => {}
+            }
+        };
+        if let Some(joined) = joined {
             let result = joined.map_err(|e| format!("chunk task join failed: {e}"))??;
             self.reserved -= result.reserved;
-            state.record(
-                result.index,
-                result.bytes_written,
-                Some(result.network_bytes),
-            );
+            let done = state.status.completed_bytes.saturating_add(result.bytes_written);
+            let received = transfer.stats.progress(done.saturating_mul(100) / state.status.total_bytes.max(1));
+            state.record(result.index, result.bytes_written, Some(received));
             state.report(false);
         }
         Ok(())
@@ -477,7 +493,7 @@ impl ChunkQueue {
                 while self.tasks.len() >= network_limit * 2
                     || (!self.tasks.is_empty() && self.reserved + reserved > IN_FLIGHT_BYTES)
                 {
-                    self.collect(state).await?;
+                    self.collect(state, transfer).await?;
                 }
                 let writer = writer
                     .get_or_insert_with(|| writers.writer(&file.path))
@@ -493,7 +509,7 @@ impl ChunkQueue {
             }
         }
         while !self.tasks.is_empty() {
-            self.collect(state).await?;
+            self.collect(state, transfer).await?;
         }
         if transfer.cancel.load(Ordering::Relaxed) {
             return Err("cancelled".into());
@@ -519,7 +535,6 @@ async fn process_chunk(
     } else {
         cb_original
     };
-    crate::services::speed_limit::throttle(u64::from(expected_bytes), &transfer.cancel).await?;
     let pool = &transfer.pool;
     let mut last_err = None;
     let mut hard_errors = 0;
@@ -546,14 +561,22 @@ async fn process_chunk(
         }
         let server_idx = pool.pick(index, attempt);
         let server = &pool.servers[server_idx];
-        let token = get_or_fetch_token(
-            &transfer.token_cache,
-            transfer.session.clone(),
-            &server.host,
-            transfer.app_id,
-            transfer.depot_id,
-        )
-        .await;
+        let token = match pool.token(server, &transfer.session, transfer.app_id, transfer.depot_id).await {
+            Ok(token) => token,
+            Err(e @ CdnTokenError::Rejected(_)) => return Err(e.to_string()),
+            Err(CdnTokenError::Temporary(error)) => {
+                pool.failed(server_idx);
+                last_err = Some(error);
+                continue;
+            }
+        };
+        if crate::services::speed_limit::current_limit().is_some() {
+            transfer.stats.limited();
+        }
+        crate::services::speed_limit::throttle_active(u64::from(expected_bytes), &transfer.cancel, &transfer.pause).await?;
+        if attempt > 0 {
+            transfer.stats.retry();
+        }
         let mut encrypted = match steam_cdn::fetch_encrypted_chunk(
             &transfer.http,
             &server.host,
@@ -561,6 +584,7 @@ async fn process_chunk(
             &sha_hex,
             token.as_deref(),
             server.use_https(),
+            &transfer.stats,
         )
         .await
         {
@@ -587,7 +611,6 @@ async fn process_chunk(
             }
         };
         drop(slot_permit);
-        let network_bytes = encrypted.len() as u64;
         let permit = transfer
             .processing
             .clone()
@@ -631,7 +654,6 @@ async fn process_chunk(
         return Ok(ChunkOutcome {
             index,
             bytes_written: u64::from(cb_original),
-            network_bytes,
             reserved,
         });
     }
@@ -675,7 +697,7 @@ impl DownloadState {
         self.status.completed_chunks += 1;
         self.status.completed_bytes += bytes;
         if let Some(received) = network {
-            self.status.network_bytes += received;
+            self.status.network_bytes = received;
         } else {
             self.status.skipped_chunks += 1;
             self.status.skipped_bytes += bytes;
@@ -702,24 +724,31 @@ const VERIFY_BATCH_BYTES: u64 = 8 * 1024 * 1024;
 const VERIFY_BATCH_CHUNKS: usize = 4096;
 const BUFFER_SIZE: usize = 128 * 1024;
 
-async fn get_or_fetch_token(
-    cache: &Mutex<HashMap<String, Option<String>>>,
-    session: Arc<SteamSession>,
+const TOKEN_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
+type TokenSlot = tokio::sync::OnceCell<(Instant, CdnTokenResult)>;
+type TokenCache = Mutex<HashMap<String, Arc<TokenSlot>>>;
+
+async fn get_or_fetch_token<F>(
+    cache: &TokenCache,
     host: &str,
-    app_id: u32,
-    depot_id: u32,
-) -> Option<String> {
-    let key = format!("{}:{}:{}", host, app_id, depot_id);
-    {
-        let guard = cache.lock().await;
-        if let Some(entry) = guard.get(&key) {
-            return entry.clone();
+    fetch: impl FnOnce() -> F,
+) -> CdnTokenResult
+where
+    F: std::future::Future<Output = CdnTokenResult>,
+{
+    let entry = {
+        let mut cache = cache.lock().await;
+        let cell = cache.entry(host.to_owned()).or_default();
+        if matches!(cell.get(), Some((at, Err(CdnTokenError::Temporary(_)))) if at.elapsed() >= TOKEN_RETRY_DELAY) {
+            *cell = Arc::default();
         }
-    }
-    let token = fetch_cdn_auth_token(session, host, app_id, depot_id).await.ok()?;
-    let mut guard = cache.lock().await;
-    guard.entry(key).or_insert_with(|| token.clone());
-    token
+        cell.clone()
+    };
+    let (_, result) = entry.get_or_init(|| async {
+        let result = fetch().await;
+        (Instant::now(), result)
+    }).await;
+    result.clone()
 }
 
 async fn resolve_manifest_request_code(
@@ -759,7 +788,7 @@ async fn resolve_manifest_request_code(
 
 async fn fetch_manifest_with_fallback(
     http: &Client,
-    servers: &[CdnServer],
+    pool: &ServerPool,
     session: Arc<SteamSession>,
     app_id: u32,
     depot_id: u32,
@@ -768,10 +797,15 @@ async fn fetch_manifest_with_fallback(
     depot_key: &[u8; 32],
 ) -> Result<DecodedManifest, String> {
     let mut last_err: Option<String> = None;
-    for (idx, server) in servers.iter().enumerate().take(5) {
-        let token = fetch_cdn_auth_token(session.clone(), &server.host, app_id, depot_id)
-            .await
-            .unwrap_or(None);
+    for (idx, server) in pool.servers.iter().enumerate().take(5) {
+        let token = match pool.token(server, &session, app_id, depot_id).await {
+            Ok(token) => token,
+            Err(e @ CdnTokenError::Rejected(_)) => return Err(e.to_string()),
+            Err(CdnTokenError::Temporary(error)) => {
+                last_err = Some(error);
+                continue;
+            }
+        };
         let use_https = server.use_https();
         match steam_cdn::fetch_decoded_manifest(
             http,
@@ -801,6 +835,7 @@ pub(crate) struct ServerPool {
     spread: usize,
     preferred: usize,
     failures: Vec<AtomicU32>,
+    token_cache: TokenCache,
 }
 
 impl ServerPool {
@@ -808,7 +843,13 @@ impl ServerPool {
         let failures = servers.iter().map(|_| AtomicU32::new(0)).collect();
         let spread = spread.clamp(1, servers.len().max(1));
         let preferred = servers.len();
-        Self { servers, spread, preferred, failures }
+        Self { servers, spread, preferred, failures, token_cache: TokenCache::default() }
+    }
+
+    async fn token(&self, server: &CdnServer, session: &Arc<SteamSession>, app_id: u32, depot_id: u32) -> CdnTokenResult {
+        get_or_fetch_token(&self.token_cache, &server.host, || {
+            fetch_cdn_auth_token(session.clone(), server, app_id, depot_id)
+        }).await
     }
 
     async fn discover(session: Arc<SteamSession>, app_id: u32) -> Result<Self, String> {

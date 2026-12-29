@@ -1,7 +1,7 @@
 mod view;
 
 use view::{
-    render_behavior, render_browser, render_confirm, render_help, render_language, render_telemetry,
+    render_browser, render_confirm, render_help, render_language, render_consent,
     render_update, render_welcome, render_whats_new,
 };
 
@@ -385,14 +385,15 @@ impl App {
         let Some(modal) = self.modal.as_mut() else {
             return;
         };
+        let scroll = &mut self.modal_scroll;
         match modal {
-            Modal::Confirm(c) => render_confirm(buf, area, ctx, c),
+            Modal::Confirm(c) => render_confirm(buf, area, ctx, c, scroll),
             Modal::Browser(fb) => render_browser(buf, area, ctx, fb),
-            Modal::Telemetry => render_telemetry(buf, area, ctx),
-            Modal::Behavior => render_behavior(buf, area, ctx),
+            Modal::Telemetry => render_consent(buf, area, ctx, false, scroll, i18n::language()),
+            Modal::Behavior => render_consent(buf, area, ctx, true, scroll, i18n::language()),
             Modal::Language(code) => render_language(buf, area, ctx, code),
             Modal::Update(u) => render_update(buf, area, ctx, u),
-            Modal::Help => render_help(buf, area, ctx),
+            Modal::Help => render_help(buf, area, ctx, scroll),
             Modal::Welcome => render_welcome(buf, area, ctx),
             Modal::WhatsNew(u) => render_whats_new(buf, area, ctx, u),
         }

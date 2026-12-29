@@ -97,7 +97,7 @@ fn populate(app: &mut App, settings: &Value) {
     app.ui.set_value("steam-webapi-key-input", str_of(settings, "steam_web_api_key"));
     app.ui.set_checked("native-downloader-toggle", flag("use_native_downloader"));
     apply_engine_lock(app);
-    app.ui.set_checked("cancel-keep-files-toggle", flag("cancel_keep_files"));
+    app.ui.set_checked("cancel-keep-files-toggle", not_false("cancel_keep_files"));
     app.ui.set_checked("auto-select-depots-toggle", not_false("auto_select_depots"));
     app.ui.set_checked("auto-start-download-toggle", flag("auto_start_download"));
     app.ui.set_checked("latest-manifests-toggle", flag("latest_manifests"));

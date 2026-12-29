@@ -53,7 +53,7 @@ pub(super) fn retryable_depot_error(error: &str) -> bool {
     crate::services::net::is_connection_problem(error)
         || matches!((stage, class),
             (diag::Stage::ManifestFetch, diag::SERVER_ERROR | diag::TIMEOUT)
-            | (diag::Stage::CdnToken, diag::DISCOVERY | diag::NOT_FOUND | diag::TIMEOUT))
+            | (diag::Stage::CdnToken, diag::DISCOVERY | diag::TIMEOUT))
 }
 
 pub(super) async fn run_native_pipeline(
@@ -82,7 +82,7 @@ pub(super) async fn run_native_pipeline(
     let session = state.steam_session.clone();
     let mut results: Vec<serde_json::Value> = Vec::with_capacity(run_depots.len());
 
-    let (cancel_flag, pause_flag) = {
+    let (cancel_flag, pause_flag, transfer) = {
         let mut jobs = state.active_jobs.lock().await;
         match jobs.get_mut(job_id) {
             Some(j) => {
@@ -102,11 +102,12 @@ pub(super) async fn run_native_pipeline(
                         j.depot_dirs.push(p);
                     }
                 }
-                (j.cancel_flag.clone(), j.pause_flag.clone())
+                (j.cancel_flag.clone(), j.pause_flag.clone(), j.transfer.clone())
             }
             None => (
                 Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                Default::default(),
             ),
         }
     };
@@ -252,6 +253,7 @@ pub(super) async fn run_native_pipeline(
         }
 
         let resume_opts = ResumeOptions {
+            transfer: transfer.clone(),
             checkpoint: Some(work_dir.join(format!(".smd-depot-{}.resume.json", depot.depot_id))),
             manifest_id: depot.manifest_id.clone(),
             trust_checkpoint: trust_checkpoint && !update_mode,
@@ -434,29 +436,6 @@ pub(super) async fn run_native_pipeline(
                     match result {
                         Ok(path) => match tokio::fs::read(&path).await {
                             Ok(bytes) => {
-                                let sink_cb3 = sink.clone();
-                                let depot_id_str3 = depot.depot_id.clone();
-                                let job_id_owned3 = job_id.to_string();
-                                let progress_cb3 = move |p: NativeDownloadProgress| {
-                                    sink_cb3.emit(
-                                        DOWNLOAD_PROGRESS,
-                                        serde_json::json!({
-                                            "type": "output",
-                                            "jobId": job_id_owned3,
-                                            "depotId": depot_id_str3,
-                                            "output": format!("{:.2}% depots/{}/", p.percent, p.depot_id),
-                                            "stream": "stdout",
-                                            "completedBytes": p.completed_bytes,
-                                            "totalBytes": p.total_bytes,
-                                            "networkBytes": p.network_bytes,
-                                            "skippedChunks": p.skipped_chunks,
-                                            "skippedBytes": p.skipped_bytes,
-                                            "completedChunks": p.completed_chunks,
-                                            "totalChunks": p.total_chunks,
-                                            "percent": p.percent,
-                                        }),
-                                    );
-                                };
                                 steam_result = download_depot_from_local_manifest(
                                     state.http_client.clone(),
                                     session.clone(),
@@ -467,7 +446,7 @@ pub(super) async fn run_native_pipeline(
                                     depot_out.clone(),
                                     cancel_flag.clone(),
                                     pause_flag.clone(),
-                                    progress_cb3,
+                                    progress_cb.clone(),
                                     chunk_concurrency,
                                     resume_opts.clone(),
                                 )
@@ -532,29 +511,6 @@ pub(super) async fn run_native_pipeline(
                     {
                         Ok(path) => match tokio::fs::read(&path).await {
                             Ok(bytes) => {
-                                let sink_cb2 = sink.clone();
-                                let depot_id_str2 = depot.depot_id.clone();
-                                let job_id_owned2 = job_id.to_string();
-                                let progress_cb2 = move |p: NativeDownloadProgress| {
-                                    sink_cb2.emit(
-                                        DOWNLOAD_PROGRESS,
-                                        serde_json::json!({
-                                            "type": "output",
-                                            "jobId": job_id_owned2,
-                                            "depotId": depot_id_str2,
-                                            "output": format!("{:.2}% depots/{}/", p.percent, p.depot_id),
-                                            "stream": "stdout",
-                                            "completedBytes": p.completed_bytes,
-                                            "totalBytes": p.total_bytes,
-                                            "networkBytes": p.network_bytes,
-                                            "skippedChunks": p.skipped_chunks,
-                                            "skippedBytes": p.skipped_bytes,
-                                            "completedChunks": p.completed_chunks,
-                                            "totalChunks": p.total_chunks,
-                                            "percent": p.percent,
-                                        }),
-                                    );
-                                };
                                 steam_result = download_depot_from_local_manifest(
                                     state.http_client.clone(),
                                     session.clone(),
@@ -565,7 +521,7 @@ pub(super) async fn run_native_pipeline(
                                     depot_out.clone(),
                                     cancel_flag.clone(),
                                     pause_flag.clone(),
-                                    progress_cb2,
+                                    progress_cb.clone(),
                                     chunk_concurrency,
                                     resume_opts.clone(),
                                 )

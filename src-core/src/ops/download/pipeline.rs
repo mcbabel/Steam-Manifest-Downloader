@@ -767,7 +767,10 @@ pub(super) async fn run_download_pipeline_inner(
         elapsed.as_secs(),
         engine_label,
     );
-    if use_native && complete_ok && speed_limit.is_none() && crate::services::speed_limit::current_limit().is_none() {
+    if let Some(job) = state.active_jobs.lock().await.get(job_id) {
+        job.transfer.append(&mut summary);
+    }
+    if use_native && summary["speed_limited"] != true && complete_ok && speed_limit.is_none() && crate::services::speed_limit::current_limit().is_none() {
         if let Some(bucket) = diag::write_rate_bucket(&download_results, elapsed) {
             summary["write_mib_s"] = serde_json::json!(bucket);
         }

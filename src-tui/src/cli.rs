@@ -213,11 +213,11 @@ pub use transfer::download;
 pub use account::{account, branches, login, logout};
 
 pub async fn telemetry_start(dir: &std::path::Path, command: &str, props: Value) {
-    use smd_core::services::telemetry::{install_crash_hook, Event, Telemetry};
+    use smd_core::services::telemetry::{Event, Telemetry};
     let _ = tokio::fs::create_dir_all(dir).await;
-    install_crash_hook(dir.to_path_buf());
     let channel = option_env!("SMD_BUILD_CHANNEL").unwrap_or("dev-local").to_string();
     let tel = Telemetry::new(dir.to_path_buf(), crate::app::VERSION.to_string(), channel, "cli");
+    tel.install_crash_hook();
     if tel.is_enabled().await {
         tokio::spawn(tel.clone().run_background_flush());
         tel.emit(Event::new("app_start").with_props(serde_json::json!({ "locale": crate::i18n::language() })))

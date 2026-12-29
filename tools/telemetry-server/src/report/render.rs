@@ -159,6 +159,17 @@ pub fn render(events: &[Ev], today: NaiveDate, days: i64) -> String {
         &["$os", "$frontend", "mode", "write_mib_s"]);
     table(&mut out, &["OS", "Client", "Mode", "MiB/s", "Count", "Installs", "Versions"], &group_rows(&rates, 50));
 
+    let transfers = group(events, "download_completed", |e| e.props["network_stalls"].is_string(),
+        &["$os", "outcome", "speed_limited", "network_mib_s", "network_stalls", "network_idle_max"]);
+    if !transfers.is_empty() {
+        out.push_str("<h3>Native network activity</h3>");
+        out.push_str("<p class=\"muted\">Received chunk data per second during transfers, including retries. Pauses and file verification are excluded. A stall means at least 10 seconds without incoming bytes while a request is outstanding.</p>");
+        table(&mut out, &["OS", "Outcome", "Limited", "MiB/s", "Stalls", "Longest gap", "Count", "Installs", "Versions"], &group_rows(&transfers, 60));
+        let retries = group(events, "download_completed", |e| e.props["chunk_retries"].is_string(),
+            &["$os", "outcome", "chunk_retries", "chunk_timeouts"]);
+        table(&mut out, &["OS", "Outcome", "Retries", "Timeouts", "Count", "Installs", "Versions"], &group_rows(&retries, 40));
+    }
+
     out.push_str("<h2>Download failures</h2>");
     let failures = group(
         events,
@@ -208,13 +219,29 @@ pub fn render(events: &[Ev], today: NaiveDate, days: i64) -> String {
     let cancelled = group(events, "download_completed", |e| outcome(e) == "cancelled", &["$frontend", "via", "keep_files", "duration_bucket"]);
     table(&mut out, &["Client", "Trigger", "Files kept", "Duration", "Count", "Installs", "Versions"], &group_rows(&cancelled, 25));
 
+    let reasons = group(events, "download_completed", |e| outcome(e) == "cancelled" && e.props["cancel_reason"].is_string(),
+        &["cancel_reason", "depot_progress", "network_mib_s", "network_stalls", "speed_limited"]);
+    if !reasons.is_empty() {
+        out.push_str("<h3>Voluntary cancellation feedback</h3>");
+        table(&mut out, &["Reason", "Depot %", "MiB/s", "Stalls", "Limited", "Count", "Installs", "Versions"], &group_rows(&reasons, 40));
+    }
+
     out.push_str("<h3>Downloads left open on exit</h3>");
     let abandoned = group(events, "download_abandoned", |_| true, &["$frontend", "via", "last_stage"]);
     table(&mut out, &["Client", "Trigger", "Stage", "Count", "Installs", "Versions"], &group_rows(&abandoned, 25));
 
-    out.push_str("<h2>Crashes</h2>");
-    let crashes = group(events, "crash", |_| true, &["source", "location", "message"]);
-    table(&mut out, &["Source", "Location", "Message", "Count", "Installs", "Versions"], &group_rows(&crashes, 40));
+    for (kind, title) in [
+        ("crash", "Crashes"),
+        ("renderer_recovered", "Renderer recoveries"),
+        ("worker_panic", "Background task panics"),
+        ("legacy_panic", "Panics with unknown origin"),
+    ] {
+        let rows = group(events, kind, |_| true, &["source", "location", "message"]);
+        if kind == "crash" || !rows.is_empty() {
+            out.push_str(&format!("<h2>{title}</h2>"));
+            table(&mut out, &["Source", "Location", "Message", "Count", "Installs", "Versions"], &group_rows(&rows, 40));
+        }
+    }
 
     out.push_str("<h2>Errors shown</h2>");
     let shown = group(events, "error_shown", |_| true, &["area", "key"]);

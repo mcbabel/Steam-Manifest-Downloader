@@ -310,6 +310,7 @@ pub async fn start_download(
                 child_pid: None,
                 depot_dirs: Vec::new(),
                 cancel_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                transfer: Default::default(),
                 pause_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 config_snapshot: Some(snapshot),
                 started_at: Some(started_at),
@@ -408,7 +409,11 @@ pub async fn start_download(
                         "events.unexpectedError",
                         serde_json::json!({ "error": e.to_string() }),
                     );
-                    event.diag = Some(diag::failure(&e, diag::Stage::Unknown));
+                    let mut details = diag::failure(&e, diag::Stage::Unknown);
+                    if let Some(job) = active_jobs.lock().await.get(&job_id_clone) {
+                        job.transfer.append(&mut details);
+                    }
+                    event.diag = Some(details);
                     emit_progress(&sink_clone, &event);
                 }
 
@@ -555,6 +560,7 @@ async fn cancel_inner(
     crate::dlog!("ipc", "cancel_download({}) entry", job_id);
     let (
         depot_dirs,
+        transfer,
         cancel_flag,
         snapshot,
         started_at,
@@ -574,6 +580,7 @@ async fn cancel_inner(
         }
         (
             job.depot_dirs.clone(),
+            job.transfer.clone(),
             job.cancel_flag.clone(),
             job.config_snapshot.clone(),
             job.started_at.clone(),
@@ -599,6 +606,7 @@ async fn cancel_inner(
         job_id
     );
 
+    transfer.end();
     cancel_flag.store(true, std::sync::atomic::Ordering::SeqCst);
     depot_runner::kill_job(state, &job_id).await;
 
@@ -618,10 +626,12 @@ async fn cancel_inner(
     } else {
         "cancelled_cleanup".to_string()
     });
-    event.diag = Some(serde_json::json!({
+    let mut details = serde_json::json!({
         "outcome": diag::Outcome::Cancelled.as_str(),
         "keep_files": keep_files,
-    }));
+    });
+    transfer.append(&mut details);
+    event.diag = Some(details);
     emit_progress(sink, &event);
 
     let snapshot_app_id = snapshot
@@ -761,6 +771,7 @@ pub async fn pause_download(
         let job = jobs
             .get(&job_id)
             .ok_or_else(|| "Job not found".to_string())?;
+        job.transfer.pause(paused);
         job.pause_flag.clone()
     };
     pause_flag.store(paused, std::sync::atomic::Ordering::SeqCst);

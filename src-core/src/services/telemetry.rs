@@ -1,3 +1,4 @@
+mod crashes;
 mod delivery;
 #[cfg(test)]
 use delivery::{cap_queue, parse_queue};
@@ -57,17 +58,23 @@ impl Event {
 #[derive(Clone)]
 pub struct Telemetry {
     inner: Arc<Mutex<Inner>>,
+    origin: Arc<Origin>,
     http: reqwest::Client,
     delivery: Arc<Mutex<()>>,
     app_data_dir: PathBuf,
 }
 
-struct Inner {
-    buffer: Vec<Event>,
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Origin {
     session_id: String,
     app_version: String,
     channel: String,
-    frontend: &'static str,
+    frontend: String,
+    package: String,
+}
+
+struct Inner {
+    buffer: Vec<Event>,
     locale: String,
     started: std::time::Instant,
     focused_since: Option<std::time::Instant>,
@@ -107,6 +114,8 @@ struct QueuedBatch {
     frontend: Option<String>,
     #[serde(default)]
     channel: Option<String>,
+    #[serde(default)]
+    package: Option<String>,
     events: Vec<Event>,
 }
 
@@ -117,12 +126,15 @@ impl Telemetry {
         channel: String,
         frontend: &'static str,
     ) -> Self {
-        let inner = Inner {
-            buffer: Vec::new(),
+        let origin = Origin {
             session_id: Uuid::new_v4().to_string(),
             app_version,
             channel,
-            frontend,
+            frontend: frontend.to_owned(),
+            package: package_kind().to_owned(),
+        };
+        let inner = Inner {
+            buffer: Vec::new(),
             locale: String::new(),
             started: std::time::Instant::now(),
             focused_since: None,
@@ -133,6 +145,7 @@ impl Telemetry {
         };
         Self {
             inner: Arc::new(Mutex::new(inner)),
+            origin: Arc::new(origin),
             delivery: Arc::new(Mutex::new(())),
             http: crate::services::net::builder()
                 .timeout(if matches!(frontend, "tui" | "cli") {
@@ -219,11 +232,7 @@ impl Telemetry {
             }
             props.insert("settings".to_string(), settings_snapshot(&settings));
             event.props = serde_json::Value::Object(props);
-            extra.extend(
-                take_crashes(&self.app_data_dir)
-                    .into_iter()
-                    .map(|c| Event::new("crash").with_props(c)),
-            );
+            self.stage_crashes().await;
             extra.extend(
                 take_interrupted(&self.app_data_dir)
                     .into_iter()
@@ -344,6 +353,15 @@ const ALLOWED_EVENT_KINDS: &[&str] = &[
 
 const BEHAVIOR_EVENT_KINDS: &[&str] = &["ui_screen"];
 
+pub const CANCEL_REASONS: &[(&str, &str, &str)] = &[
+    ("", "modals.cancel.skipReason", ""),
+    ("slow", "modals.cancel.slow", ""),
+    ("stalled", "modals.cancel.stalled", ""),
+    ("selection", "modals.cancel.selection", ""),
+    ("later", "modals.cancel.later", ""),
+    ("other", "modals.cancel.other", ""),
+];
+
 pub fn env_consent() -> Option<bool> {
     let value = std::env::var("SMD_TELEMETRY").ok()?;
     match value.trim().to_ascii_lowercase().as_str() {
@@ -365,6 +383,13 @@ pub fn sanitize_props(kind: &str, props: serde_json::Value) -> serde_json::Value
     let serde_json::Value::Object(mut map) = props else {
         return props;
     };
+    if let Some(reason) = map.get("cancel_reason") {
+        if kind != "download_completed" || map.get("outcome").and_then(|v| v.as_str()) != Some("cancelled")
+            || !CANCEL_REASONS[1..].iter().any(|(key, _, _)| reason == *key)
+        {
+            map.remove("cancel_reason");
+        }
+    }
     if let Some(serde_json::Value::String(key)) = map.get("err_key") {
         let clean = safe_label(key);
         map.insert("err_key".to_string(), serde_json::Value::String(clean));
@@ -621,62 +646,6 @@ pub fn package_kind() -> &'static str {
         "system" => "system",
         _ => "binary",
     }
-}
-
-pub fn install_crash_hook(app_data_dir: PathBuf) {
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        let message = info
-            .payload()
-            .downcast_ref::<&str>()
-            .map(|s| s.to_string())
-            .or_else(|| info.payload().downcast_ref::<String>().cloned())
-            .unwrap_or_default();
-        let location = info
-            .location()
-            .map(|l| format!("{}:{}", l.file(), l.line()))
-            .unwrap_or_default();
-        let thread = if std::thread::current().name() == Some("main") {
-            "main"
-        } else {
-            "worker"
-        };
-        record_crash(
-            &app_data_dir,
-            serde_json::json!({
-                "source": "panic",
-                "location": sanitize_location(&location),
-                "message": sanitize_message(&message),
-                "thread": thread,
-            }),
-        );
-        previous(info);
-    }));
-}
-
-fn record_crash(app_data_dir: &Path, record: serde_json::Value) {
-    let path = app_data_dir.join(CRASH_FILE);
-    let mut list: Vec<serde_json::Value> = std::fs::read(&path)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
-    if list.len() >= CRASH_CAP {
-        return;
-    }
-    list.push(record);
-    if let Ok(bytes) = serde_json::to_vec(&list) {
-        let _ = std::fs::write(&path, bytes);
-    }
-}
-
-fn take_crashes(app_data_dir: &Path) -> Vec<serde_json::Value> {
-    let path = app_data_dir.join(CRASH_FILE);
-    let list: Vec<serde_json::Value> = std::fs::read(&path)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
-    let _ = std::fs::remove_file(&path);
-    list
 }
 
 pub struct ActiveDownload {

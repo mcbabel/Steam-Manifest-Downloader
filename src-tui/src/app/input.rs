@@ -409,6 +409,9 @@ impl App {
                     *sel = n as usize;
                 }
             }
+            ScrollTarget::Page if self.modal.is_some() => {
+                self.modal_scroll = (i32::from(self.modal_scroll) + delta).clamp(0, u16::MAX as i32) as u16;
+            }
             ScrollTarget::Page => {
                 let off = self.page_scroll_mut();
                 *off = (*off as i32 + delta).max(0) as u16;

@@ -83,7 +83,8 @@ When telemetry is enabled, the app sends small events describing:
     started it and whether diagnostic info and log lines were attached. The
     text of the report is never sent through telemetry; it only goes to
     GitHub if you submit it there yourself
-  - `crash`, `error_shown` and `download_interrupted` — described under
+  - `crash`, `worker_panic`, `renderer_recovered`, `legacy_panic`, `error_shown`
+    and `download_interrupted` — described under
     *Errors and crashes* below
   - `download_paused` — a download was paused or resumed
   - `shutdown_after` — the shut-down-after-download countdown started, was
@@ -240,6 +241,12 @@ or a server message. The set is:
 | `duration_bucket` | how long it ran, as a range (`<5s` … `>60m`) |
 | `engine` | `native` or `ddm` (which downloader was used) |
 | `write_mib_s` | For completed native downloads, the approximate rate of newly written, uncompressed data over the whole pipeline including pauses. Only a range is sent (under 1, 1–5, 5–20, 20–50, 50–100 or at least 100 MiB/s). This excludes cached bytes, jobs below 16 MiB or two seconds and jobs with a speed limit at the start or end. Exact speeds and file sizes stay on your device. |
+| `network_mib_s` | Average chunk body data received during native transfers, including retries. Excludes verification and manual pauses. Sent only after two active seconds as no data, under 0.25, 0.25–1, 1–5, 5–20, 20–50, 50–100 or at least 100 MiB/s. |
+| `network_stalls` / `network_idle_max` | Count range of gaps of at least ten seconds without any incoming chunk data while requests are outstanding, and the longest gap as a range (under 5, 5–10, 10–15, 15–30 or at least 30 seconds). Pauses and time with no requests in flight are excluded. |
+| `chunk_retries` / `chunk_timeouts` | Count ranges for repeated chunk requests and timeouts (0, 1, 2, 3–4, 5–8, 9–16 or 17+). |
+| `speed_limited` | Whether the native downloader encountered a configured speed limit during transfer. |
+| `depot_progress` | Verified progress of the last transferring depot as a percentage range (0, 1–24, 25–49, 50–74, 75–99 or 100). |
+| `cancel_reason` | Optional choice when confirming cancellation in the desktop or interactive terminal app with statistics enabled. Only `slow`, `stalled`, `selection`, `later` or `other` can be sent. Skipping the question omits this field. There is no free text. |
 | `fail_stage` | which step failed — e.g. `preparation`, `source_probe`, `login`, `manifest_code`, `manifest_fetch`, `manifest_decode`, `depot_key`, `cdn_token`, `chunk`, `disk` |
 | `fail_class` | what kind of failure — e.g. `invalid_id`, `invalid_manifest_id`, `worker_failed`, `not_found`, `rate_limited`, `http_5xx`, `timeout`, `connect`, `decode`, `io`, `no_sources_configured`, `no_api_key` |
 | `source_ok` | which *kind* of source worked — `steam_direct`, `depot_source`, `hubcap`, `ryuu`, `manifesthub`, `uploaded`, `cached`. Never the URL |
@@ -249,7 +256,7 @@ or a server message. The set is:
 | `source_count` | how many manifest sources you have configured (a number, never the URLs) |
 | `had_mh_key` | whether a ManifestHub key was set — true or false, never the key |
 | `resumed` | true when the download was resumed from a cancelled one rather than started fresh |
-| `via` | For terminal downloads, whether a cancellation or exit followed an interrupt, termination signal, command, button or quit action |
+| `via` | Whether a cancellation or exit followed an interrupt, termination signal, command, button or quit action |
 | `keep_files` | Whether cancellation was set to preserve the partial download |
 | `last_stage` | for cancelled and abandoned jobs, the pipeline step it was on |
 | `job` | A random value generated for each download. The start, result or interruption share it so the report can count each job once. |
@@ -324,12 +331,16 @@ goes wrong:
   `steam_library`) and the name of the message are sent, for example
   `backend.noSources`. The text itself, which could contain a path or a game
   name, is not sent. Each message is counted once per session.
-- `crash` — the app crashed or hit a programming error. The code location
-  (like `src-core/src/ops/download.rs:812` or `src-gui/src/app/logic/select.rs:40`)
-  and the first line of the error are sent. Before anything leaves your
-  computer, paths, anything in quotes and all numbers are removed from that
-  line. Crashes are saved on disk and sent with the next start, at most five
-  at a time.
+- `crash` records a main-thread panic. A background task panic
+  (`worker_panic`), a switch to the backup graphics renderer after a panic
+  (`renderer_recovered`) and older reports without an identifiable session
+  (`legacy_panic`) are counted separately.
+  Each report includes the thread category, code location and first line of
+  the error with paths, quoted content and numbers removed from that line.
+  Up to five reports are stored locally. On the next start with statistics
+  enabled they enter the delivery queue. New reports retain the time of the
+  error, session ID, version, channel, interface and package of the original
+  process, even if a different interface sends them.
 - `download_interrupted` — a download was still running when the app was
   killed, crashed or the PC turned off. A small marker file is kept while a
   download runs, and the next start reports the engine, the mode, the depot

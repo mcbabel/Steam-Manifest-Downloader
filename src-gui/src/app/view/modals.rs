@@ -23,6 +23,10 @@ impl App {
                 dom.el(self.ui.el("p.modal__text#cancel-modal-body"), |dom| {
                     self.label_html("cancel-modal-body", "modals.cancel.body", dom);
                 });
+                if !self.ui.hidden("cancel-reason") {
+                    dom.el(el("div.settings-row__label"), |dom| dom.text(self.t("modals.cancel.reason")));
+                    self.select(dom, self.ui.el("select#cancel-reason"), "cancel-reason", smd_core::services::telemetry::CANCEL_REASONS);
+                }
                 dom.el(el("div.modal__actions"), |dom| {
                     if dom.button(self.ui.el("button.btn.btn--outline#btn-cancel-no"), |dom| {
                         self.label("btn-cancel-no", "modals.cancel.no", dom);

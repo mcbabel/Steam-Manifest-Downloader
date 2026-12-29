@@ -211,6 +211,7 @@
     "runningDdm": "Running DepotDownloader {current}/{total} (Depot {depotId})…",
     "runningNativeStart": "Starting download (0/{total})…",
     "runningNative": "Downloading depot {current}/{total} (Depot {depotId})…",
+    "waitingProgress": "Waiting for progress…",
     "largeFile": "⏳ Downloading large file…",
     "calculating": "calculating…",
     "remaining": "~{time} remaining",
@@ -268,6 +269,13 @@
   },
   "modals": {
     "cancel": {
+      "reason": "Send a reason (optional)",
+      "skipReason": "No reason",
+      "slow": "Too slow",
+      "stalled": "No progress",
+      "selection": "Wrong files selected",
+      "later": "I’ll continue later",
+      "other": "Another reason",
       "title": "Cancel Download?",
       "body": "Are you sure you want to cancel? All downloaded files for this App ID will be <strong>permanently deleted</strong>.",
       "bodyKeep": "Are you sure you want to cancel? Already downloaded files will be <strong>kept on disk</strong> so the download can resume later.",

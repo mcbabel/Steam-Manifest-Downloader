@@ -44,3 +44,27 @@ async fn manual_update_failure_is_not_an_up_to_date_notification() {
     assert!(matches!(app.toast, Some((Tone::Error, _, _))));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[tokio::test]
+async fn terminal_cancellation_keeps_the_original_job_and_optional_reason() {
+    let dir = std::env::temp_dir().join(format!("smd-cancel-{}", uuid::Uuid::new_v4()));
+    let (mut app, _) = App::new(dir.clone()).await;
+    let (tx, mut rx) = unbounded_channel();
+    app.telemetry_events = Some(tx);
+    app.emit("download_started", Some(json!({"mode":"new","engine":"native"})));
+    let start = rx.recv().await.unwrap();
+    let mut progress = state::ProgressState::new(&[], true);
+    progress.cancel_reason = Some("slow");
+    app.wiz.progress = Some(progress);
+    app.wiz.job_id = Some("fixture".into());
+    app.on_download_event(json!({"type":"cancelled","jobId":"fixture","step":"cancelled_kept",
+        "diag":{"outcome":"cancelled","keep_files":true,"network_stalls":"1","chunk_retries":"2"}}));
+    let end = rx.recv().await.unwrap();
+    assert_eq!(end.kind, "download_completed");
+    assert_eq!(end.props["job"], start.props["job"]);
+    assert_eq!(end.props["cancel_reason"], "slow");
+    assert_eq!(end.props["network_stalls"], "1");
+    assert_eq!(end.props["chunk_retries"], "2");
+    assert_eq!(end.props["keep_files"], true);
+    std::fs::remove_dir_all(dir).unwrap();
+}

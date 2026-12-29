@@ -1,4 +1,6 @@
 use super::*;
+use ratatui::text::{Line, Span};
+use crate::ui::{take_bottom, take_top};
 
 fn frame(buf: &mut Buffer, area: Rect, width: u16, height: u16, title: &str) -> Rect {
     let w = width.min(area.width.saturating_sub(4));
@@ -18,47 +20,51 @@ fn frame(buf: &mut Buffer, area: Rect, width: u16, height: u16, title: &str) -> 
     )
 }
 
-pub(super) fn render_confirm(buf: &mut Buffer, area: Rect, ctx: &mut Ctx, c: &Confirm) {
-    let width = 64u16;
-    let inner_w = width.saturating_sub(4);
-    let mut h = widgets::wrap_height(&c.body, inner_w) + 4;
-    if let Some(n) = &c.note {
-        h += widgets::wrap_height(n, inner_w) + 1;
+fn text_lines(lines: &mut Vec<Line<'static>>, text: &str, width: u16, style: ratatui::style::Style) {
+    lines.extend(widgets::wrap(text, width).into_iter().map(|line| Line::styled(line, style)));
+}
+
+fn scroll_text(buf: &mut Buffer, area: Rect, ctx: &mut Ctx, lines: &[Line<'_>], offset: &mut u16) {
+    let visible = usize::from(area.height);
+    *offset = (*offset).min(lines.len().saturating_sub(visible).min(u16::MAX as usize) as u16);
+    for (i, line) in lines.iter().skip(usize::from(*offset)).take(visible).enumerate() {
+        widgets::line(buf, Rect::new(area.x, area.y + i as u16, area.width.saturating_sub(1), 1), line.clone());
     }
-    if c.check.is_some() {
-        h += 2;
+    if lines.len() > visible {
+        ctx.scroll_region(area, ScrollTarget::Page);
+        widgets::scrollbar(buf, area, lines.len(), visible, usize::from(*offset));
     }
-    let inner = frame(buf, area, width, h + 2, &c.title);
-    let mut y = inner.y + 1;
-    y += widgets::paragraph(
-        buf,
-        Rect::new(inner.x, y, inner.width, inner.height),
-        &c.body,
-        theme::text(),
-    );
-    if let Some(n) = &c.note {
-        y += 1;
-        y += widgets::paragraph(
-            buf,
-            Rect::new(inner.x, y, inner.width, 6),
-            n,
-            theme::warning(),
-        );
+}
+
+pub(super) fn render_confirm(buf: &mut Buffer, area: Rect, ctx: &mut Ctx, c: &Confirm, scroll: &mut u16) {
+    let width = 64u16.min(area.width.saturating_sub(4));
+    let mut lines = Vec::new();
+    text_lines(&mut lines, &c.body, width.saturating_sub(5), theme::text());
+    if let Some(note) = &c.note {
+        lines.push(Line::default());
+        text_lines(&mut lines, note, width.saturating_sub(5), theme::warning());
+    }
+    let reason = match &c.on_yes {
+        Action::CancelConfirmed(Some(index)) => smd_core::services::telemetry::CANCEL_REASONS.get(*index),
+        _ => None,
+    };
+    let h = lines.len().min(area.height as usize) as u16 + 6
+        + 2 * u16::from(c.check.is_some()) + 2 * u16::from(reason.is_some());
+    let mut inner = frame(buf, area, width, h, &c.title);
+    let row = take_bottom(&mut inner, 1);
+    if let Some((_, key, _)) = reason {
+        let picker = take_bottom(&mut inner, 2);
+        let label = format!("{} · {} ↻", t("modals.cancel.reason"), t(key));
+        let button = ButtonSpec::new(label, f("modal.reason"), Action::NextCancelReason, Btn::Secondary);
+        widgets::buttons(buf, ctx, picker, &[button], true);
     }
     if let Some((label, on)) = &c.check {
-        y += 1;
-        widgets::checkbox(
-            buf,
-            ctx,
-            Rect::new(inner.x, y, inner.width, 1),
-            *on,
-            label,
-            f("modal.check"),
-            Action::ModalToggleCheck,
-            true,
-        );
+        let check = take_bottom(&mut inner, 2);
+        widgets::checkbox(buf, ctx, check, *on, label, f("modal.check"), Action::ModalToggleCheck, true);
     }
-    let row = Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1);
+    take_top(&mut inner, 1);
+    take_bottom(&mut inner, 1);
+    scroll_text(buf, inner, ctx, &lines, scroll);
     let yes = ButtonSpec::new(
         c.yes.clone(),
         f("modal.yes"),
@@ -215,129 +221,53 @@ pub(super) fn render_browser(buf: &mut Buffer, area: Rect, ctx: &mut Ctx, fb: &m
     widgets::buttons(buf, ctx, buttons_row, &specs, true);
 }
 
-pub(super) fn render_telemetry(buf: &mut Buffer, area: Rect, ctx: &mut Ctx) {
-    let width = 72u16;
-    let iw = width - 4;
-    let lead = t("modals.telemetry.lead");
-    let hint = t("modals.telemetry.hint");
-    let collect: Vec<String> = (1..=5)
-        .map(|i| t(&format!("modals.telemetry.collectItem{}", i)))
-        .collect();
-    let never: Vec<String> = (1..=4)
-        .map(|i| t(&format!("modals.telemetry.neverItem{}", i)))
-        .collect();
-    let list_h = |items: &[String]| {
-        items
-            .iter()
-            .map(|s| widgets::wrap_height(s, iw - 4))
-            .sum::<u16>()
-    };
-    let h = widgets::wrap_height(&lead, iw)
-        + list_h(&collect)
-        + list_h(&never)
-        + widgets::wrap_height(&hint, iw)
-        + 10;
-    let inner = frame(buf, area, width, h, &t("modals.telemetry.title"));
-    let mut y = inner.y + 1;
-    let w = inner.width;
-    y += widgets::paragraph(buf, Rect::new(inner.x, y, w, 6), &lead, theme::text()) + 1;
-    let list = |buf: &mut Buffer, y: &mut u16, title: &str, items: &[String], ok: bool| {
-        buf.set_string(
-            inner.x,
-            *y,
-            title,
-            theme::text().add_modifier(Modifier::BOLD),
-        );
-        *y += 1;
-        for item in items {
-            let (mark, st) = if ok {
-                ("✓", theme::success())
-            } else {
-                ("✗", theme::error())
-            };
-            buf.set_string(inner.x + 1, *y, mark, st);
-            *y += widgets::paragraph(
-                buf,
-                Rect::new(inner.x + 3, *y, w.saturating_sub(3), 3),
-                item,
-                theme::dim(),
-            );
-        }
-    };
-    list(
-        buf,
-        &mut y,
-        &t("modals.telemetry.collectTitle"),
-        &collect,
-        true,
-    );
-    list(
-        buf,
-        &mut y,
-        &t("modals.telemetry.neverTitle"),
-        &never,
-        false,
-    );
-    y += 1;
-    widgets::paragraph(buf, Rect::new(inner.x, y, w, 4), &hint, theme::muted());
-    let row = Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1);
-    let specs = [
-        ButtonSpec::new(
-            t("modals.telemetry.decline"),
-            f("modal.no"),
-            Action::TelemetryAnswer(false, false),
-            Btn::Secondary,
-        ),
-        ButtonSpec::new(
-            t("modals.telemetry.basic"),
-            f("modal.basic"),
-            Action::TelemetryAnswer(true, false),
-            Btn::Secondary,
-        ),
-        ButtonSpec::new(
-            t("modals.telemetry.accept"),
-            f("modal.yes"),
-            Action::TelemetryAnswer(true, true),
-            Btn::Primary,
-        ),
-    ];
-    widgets::buttons(buf, ctx, row, &specs, true);
-    ctx.prefer(f("modal.yes"));
-}
-
-pub(super) fn render_behavior(buf: &mut Buffer, area: Rect, ctx: &mut Ctx) {
-    let width = 72u16;
-    let iw = width - 4;
-    let lead = t("modals.behavior.lead");
-    let hint = t("modals.behavior.hint");
-    let collect: Vec<String> = (1..=4).map(|i| t(&format!("modals.behavior.item{}", i))).collect();
-    let never: Vec<String> = (1..=2).map(|i| t(&format!("modals.behavior.never{}", i))).collect();
-    let list_h = |items: &[String]| items.iter().map(|s| widgets::wrap_height(s, iw - 4)).sum::<u16>();
-    let h = widgets::wrap_height(&lead, iw) + list_h(&collect) + list_h(&never) + widgets::wrap_height(&hint, iw) + 10;
-    let inner = frame(buf, area, width, h, &t("modals.behavior.title"));
-    let mut y = inner.y + 1;
-    let w = inner.width;
-    y += widgets::paragraph(buf, Rect::new(inner.x, y, w, 6), &lead, theme::text()) + 1;
-    for (title, items, ok) in [
-        (t("modals.telemetry.collectTitle"), &collect, true),
-        (t("modals.telemetry.neverTitle"), &never, false),
+pub(super) fn render_consent(buf: &mut Buffer, area: Rect, ctx: &mut Ctx, behavior: bool, scroll: &mut u16, lang: &str) {
+    let t = |key: &str| i18n::translate(lang, key);
+    let width = 72u16.min(area.width.saturating_sub(4));
+    let text_width = width.saturating_sub(5);
+    let prefix = if behavior { "modals.behavior" } else { "modals.telemetry" };
+    let (collect, never) = if behavior { ("item", "never") } else { ("collectItem", "neverItem") };
+    let mut lines = Vec::new();
+    text_lines(&mut lines, &t(&format!("{prefix}.lead")), text_width, theme::text());
+    for (title, items, count, mark, style) in [
+        ("collectTitle", collect, if behavior { 4 } else { 5 }, "✓ ", theme::success()),
+        ("neverTitle", never, if behavior { 2 } else { 4 }, "✗ ", theme::error()),
     ] {
-        buf.set_string(inner.x, y, &title, theme::text().add_modifier(Modifier::BOLD));
-        y += 1;
-        for item in items {
-            let (mark, st) = if ok { ("✓", theme::success()) } else { ("✗", theme::error()) };
-            buf.set_string(inner.x + 1, y, mark, st);
-            y += widgets::paragraph(buf, Rect::new(inner.x + 3, y, w.saturating_sub(3), 3), item, theme::dim());
+        lines.push(Line::default());
+        lines.push(Line::styled(t(&format!("modals.telemetry.{title}")), theme::text().add_modifier(Modifier::BOLD)));
+        for i in 1..=count {
+            let item = t(&format!("{prefix}.{items}{i}"));
+            for (n, line) in widgets::wrap(&item, text_width.saturating_sub(2)).into_iter().enumerate() {
+                lines.push(Line::from(vec![
+                    Span::styled(if n == 0 { mark } else { "  " }, style),
+                    Span::styled(line, theme::dim()),
+                ]));
+            }
         }
     }
-    y += 1;
-    widgets::paragraph(buf, Rect::new(inner.x, y, w, 4), &hint, theme::muted());
-    let row = Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1);
-    let specs = [
-        ButtonSpec::new(t("modals.behavior.decline"), f("modal.no"), Action::BehaviorAnswer(false), Btn::Secondary),
-        ButtonSpec::new(t("modals.behavior.accept"), f("modal.yes"), Action::BehaviorAnswer(true), Btn::Primary),
-    ];
-    widgets::buttons(buf, ctx, row, &specs, true);
+    lines.push(Line::default());
+    text_lines(&mut lines, &t(&format!("{prefix}.hint")), text_width, theme::muted());
+    let mut buttons = vec![ButtonSpec::new(t(&format!("{prefix}.decline")), f("modal.no"),
+        if behavior { Action::BehaviorAnswer(false) } else { Action::TelemetryAnswer(false, false) }, Btn::Secondary)];
+    if !behavior {
+        buttons.push(ButtonSpec::new(t("modals.telemetry.basic"), f("modal.basic"), Action::TelemetryAnswer(true, false), Btn::Secondary));
+    }
+    buttons.push(ButtonSpec::new(t(&format!("{prefix}.accept")), f("modal.yes"),
+        if behavior { Action::BehaviorAnswer(true) } else { Action::TelemetryAnswer(true, true) }, Btn::Primary));
+    let rows = widgets::button_rows(&buttons, width.saturating_sub(4));
+    let mut body = frame(buf, area, width, lines.len() as u16 + rows + 4, &t(&format!("{prefix}.title")));
+    let footer = take_bottom(&mut body, rows);
+    let hint = take_bottom(&mut body, 1);
+    take_top(&mut body, 1);
+    scroll_text(buf, body, ctx, &lines, scroll);
+    if lines.len() > usize::from(body.height) {
+        widgets::text_right(buf, hint, "PgUp / PgDn", theme::muted());
+    }
+    if rows == 1 {
+        widgets::buttons(buf, ctx, footer, &buttons, true);
+    } else {
+        widgets::buttons_wrapped(buf, ctx, footer, &buttons);
+    }
     ctx.prefer(f("modal.yes"));
 }
 
@@ -515,7 +445,7 @@ pub(super) fn render_whats_new(buf: &mut Buffer, area: Rect, ctx: &mut Ctx, u: &
     ctx.prefer(f("modal.yes"));
 }
 
-pub(super) fn render_help(buf: &mut Buffer, area: Rect, ctx: &mut Ctx) {
+pub(super) fn render_help(buf: &mut Buffer, area: Rect, ctx: &mut Ctx, scroll: &mut u16) {
     let rows: Vec<(&str, String)> = vec![
         ("Tab / Shift+Tab", t("tui.help.focus")),
         ("↑ ↓ ← →", t("tui.help.arrows")),
@@ -532,36 +462,24 @@ pub(super) fn render_help(buf: &mut Buffer, area: Rect, ctx: &mut Ctx) {
     let mouse = t("tui.help.mouse");
     let drop = t("tui.help.drop");
     let width = area.width.saturating_sub(4).min(100);
-    let h = rows.len() as u16
-        + widgets::wrap_height(&mouse, width - 4)
-        + widgets::wrap_height(&drop, width - 4)
-        + 7;
-    let inner = frame(buf, area, width, h, &t("tui.help.title"));
-    let mut y = inner.y + 1;
+    let mut lines = Vec::new();
     for (keys, what) in rows {
-        buf.set_string(inner.x, y, keys, theme::accent_bold());
-        widgets::text(
-            buf,
-            Rect::new(inner.x + 18, y, inner.width.saturating_sub(18), 1),
-            &what,
-            theme::text(),
-        );
-        y += 1;
+        for (i, line) in widgets::wrap(&what, width.saturating_sub(23)).into_iter().enumerate() {
+            let label = if i == 0 { keys } else { "" };
+            lines.push(Line::from(vec![
+                Span::styled(format!("{label:<18}"), theme::accent_bold()),
+                Span::styled(line, theme::text()),
+            ]));
+        }
     }
-    y += 1;
-    y += widgets::paragraph(
-        buf,
-        Rect::new(inner.x, y, inner.width, 3),
-        &mouse,
-        theme::dim(),
-    );
-    widgets::paragraph(
-        buf,
-        Rect::new(inner.x, y, inner.width, 3),
-        &drop,
-        theme::dim(),
-    );
-    let row = Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1);
+    lines.push(Line::default());
+    text_lines(&mut lines, &mouse, width.saturating_sub(5), theme::dim());
+    text_lines(&mut lines, &drop, width.saturating_sub(5), theme::dim());
+    let mut body = frame(buf, area, width, lines.len() as u16 + 5, &t("tui.help.title"));
+    let row = take_bottom(&mut body, 1);
+    take_top(&mut body, 1);
+    take_bottom(&mut body, 1);
+    scroll_text(buf, body, ctx, &lines, scroll);
     widgets::buttons(
         buf,
         ctx,
@@ -574,4 +492,100 @@ pub(super) fn render_help(buf: &mut Buffer, area: Rect, ctx: &mut Ctx) {
         )],
         true,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_visible(ctx: &Ctx, area: Rect, button: &'static str) -> Rect {
+        let rect = ctx.find(f(button)).unwrap().rect;
+        assert_eq!(rect.intersection(area), rect);
+        assert!(ctx.scrolls.iter().all(|(body, _)| body.bottom() <= rect.y));
+        rect
+    }
+
+    #[test]
+    fn consent_choices_stay_visible_while_scrolling_and_resizing() {
+        for (lang, _) in i18n::LANGUAGES {
+            verify_consent_layout(lang);
+        }
+    }
+
+    fn verify_consent_layout(lang: &str) {
+        for behavior in [false, true] {
+            for width in [70, 73, 80, 100] {
+                for height in 20..=32 {
+                    let area = Rect::new(1, 2, width, height);
+                    let mut buf = Buffer::empty(area);
+                    let mut ctx = Ctx::default();
+                    let mut offset = 0;
+                    render_consent(&mut buf, area, &mut ctx, behavior, &mut offset, lang);
+                    let yes = assert_visible(&ctx, area, "modal.yes");
+                    let no = assert_visible(&ctx, area, "modal.no");
+                    assert!(!yes.intersects(no));
+                    if !behavior {
+                        let basic = assert_visible(&ctx, area, "modal.basic");
+                        assert!(!basic.intersects(yes) && !basic.intersects(no));
+                        if height <= 24 {
+                            assert!(!ctx.scrolls.is_empty());
+                        }
+                    }
+                    let mut end = Ctx::default();
+                    offset = u16::MAX;
+                    render_consent(&mut buf, area, &mut end, behavior, &mut offset, lang);
+                    assert_eq!(offset > 0, !ctx.scrolls.is_empty());
+                    assert_eq!(yes, assert_visible(&end, area, "modal.yes"));
+                    assert_eq!(no, assert_visible(&end, area, "modal.no"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cancellation_feedback_fits_above_buttons_and_can_be_omitted() {
+        let area = Rect::new(0, 0, 70, 20);
+        for choice in [None, Some(0), Some(3)] {
+            let Modal::Confirm(c) = Modal::confirm(
+                t("modals.cancel.title"), t("modals.cancel.bodyKeep"), t("modals.cancel.yesKeep"),
+                t("modals.cancel.no"), true, Action::CancelConfirmed(choice),
+            ) else { unreachable!() };
+            let mut ctx = Ctx::default();
+            render_confirm(&mut Buffer::empty(area), area, &mut ctx, &c, &mut 0);
+            let yes = assert_visible(&ctx, area, "modal.yes");
+            assert_visible(&ctx, area, "modal.no");
+            if choice.is_some() {
+                assert!(assert_visible(&ctx, area, "modal.reason").bottom() <= yes.y);
+            } else {
+                assert!(ctx.find(f("modal.reason")).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn long_confirmations_and_help_fit_the_minimum_terminal() {
+        let area = Rect::new(0, 0, 70, 20);
+        let mut buf = Buffer::empty(area);
+        let mut ctx = Ctx::default();
+        let confirm = Confirm {
+            title: "Test".into(),
+            body: "long text ".repeat(500),
+            yes: "Yes".into(),
+            no: "No".into(),
+            danger: true,
+            on_yes: Action::CloseModal,
+            on_no: None,
+            check: Some(("Option".into(), false)),
+            note: Some("last line".into()),
+        };
+        let mut offset = u16::MAX;
+        render_confirm(&mut buf, area, &mut ctx, &confirm, &mut offset);
+        assert!(offset > 0);
+        let check = assert_visible(&ctx, area, "modal.check");
+        assert!(check.bottom() <= assert_visible(&ctx, area, "modal.no").y);
+        assert_visible(&ctx, area, "modal.yes");
+        let mut ctx = Ctx::default();
+        render_help(&mut buf, area, &mut ctx, &mut offset);
+        assert_visible(&ctx, area, "modal.yes");
+    }
 }

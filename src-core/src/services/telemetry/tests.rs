@@ -78,6 +78,7 @@ fn old_queues_are_still_read_and_the_cap_drops_the_oldest() {
         app_version: "1".into(),
         frontend: None,
         channel: None,
+        package: None,
         events: vec![Event::new("download_started")],
     });
     cap_queue(&mut batches, 2);
@@ -158,4 +159,17 @@ async fn sessions_report_open_and_focused_minutes() {
 #[test]
 fn diagnostic_id_is_short_and_upper_case() {
     assert_eq!(diagnostic_id("3f2a9c1e-77aa-4b4b-9c3d-000000000000"), "3F2A9C1E");
+}
+
+#[test]
+fn cancel_feedback_only_accepts_a_known_reason_for_a_cancelled_job() {
+    for reason in ["slow", "stalled", "selection", "later", "other", "", "/home/name/file"] {
+        for outcome in ["cancelled", "complete", "failed"] {
+            let props = sanitize_props("download_completed", serde_json::json!({
+                "cancel_reason":reason, "outcome":outcome
+            }));
+            assert_eq!(props.get("cancel_reason").is_some(),
+                outcome == "cancelled" && !reason.is_empty() && !reason.contains('/'));
+        }
+    }
 }

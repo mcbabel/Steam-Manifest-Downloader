@@ -35,6 +35,10 @@ mod native_depot_prepare_tests {
         }
         for error in [
             "chunk decode failed: corrupt data",
+            "GetCDNAuthToken failed: AccessDenied",
+            "GetCDNAuthToken failed: FileNotFound",
+            "GetCDNAuthToken failed: NoMatchingURL",
+            "GetCDNAuthToken failed: RateLimitExceeded",
             "write failed: disk full",
             "depot 481 has no key",
             "ManifestHub API error for depot 481: 429",
@@ -227,10 +231,17 @@ mod update_install_tests {
 
 #[tokio::test]
 async fn terminal_exit_waits_for_requested_cleanup_and_preserves_updates() {
-    use crate::services::events::NullSink;
+    #[derive(Default)]
+    struct Capture(std::sync::Mutex<Vec<serde_json::Value>>);
+    impl crate::services::events::EventSink for Capture {
+        fn emit(&self, _: &str, payload: serde_json::Value) {
+            self.0.lock().unwrap().push(payload);
+        }
+    }
     let root = tempfile::tempdir().unwrap();
     let state = AppState::new();
-    let sink: Sink = Arc::new(NullSink);
+    let capture = Arc::new(Capture::default());
+    let sink: Sink = capture.clone();
     for (name, update, keep) in [("new", false, false), ("update", true, false), ("kept", false, true), ("interrupt", false, false)] {
         let path = root.path().join("games").join(name);
         std::fs::create_dir_all(&path).unwrap();
@@ -242,6 +253,7 @@ async fn terminal_exit_waits_for_requested_cleanup_and_preserves_updates() {
             child_pid: None,
             depot_dirs: vec![],
             cancel_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            transfer: Default::default(),
             pause_flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             config_snapshot: Some(serde_json::json!({"mainAppId":"10","updateDir":update.then_some(&path)})),
             started_at: None,
@@ -253,6 +265,9 @@ async fn terminal_exit_waits_for_requested_cleanup_and_preserves_updates() {
             #[cfg(target_os = "windows")]
             job_object: None,
         });
+        let stats = state.active_jobs.lock().await[name].transfer.clone();
+        stats.begin(38);
+        stats.retry();
         if name == "interrupt" {
             interrupt_download(&sink, &state, root.path(), name.to_string()).await.unwrap();
             let entries = history::load_history(root.path()).await.entries;
@@ -261,6 +276,10 @@ async fn terminal_exit_waits_for_requested_cleanup_and_preserves_updates() {
         } else {
             cancel_before_exit(&sink, &state, root.path(), name.to_string()).await.unwrap();
         }
+        let event = capture.0.lock().unwrap().pop().unwrap();
+        assert_eq!(event["diag"]["chunk_retries"], "1");
+        assert_eq!(event["diag"]["depot_progress"], "25-49");
+        assert_eq!(event["diag"]["keep_files"], update || keep || name == "interrupt");
         assert_eq!(path.join("partial").exists(), update || keep || name == "interrupt");
     }
 }
