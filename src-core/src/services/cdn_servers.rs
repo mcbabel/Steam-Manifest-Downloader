@@ -132,6 +132,7 @@ pub fn custom_server(raw: &str) -> CdnServer {
     };
     CdnServer {
         host,
+        steam_cache: false,
         https_support: if https { "mandatory".into() } else { String::new() },
         cell_id: 0,
         weighted_load: 0.0,
@@ -171,6 +172,7 @@ mod tests {
     fn srv(host: &str, cell: u32, load: f32, apps: &[u32]) -> CdnServer {
         CdnServer {
             host: host.into(),
+            steam_cache: false,
             https_support: "mandatory".into(),
             cell_id: cell,
             weighted_load: load,

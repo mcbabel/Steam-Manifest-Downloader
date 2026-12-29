@@ -35,6 +35,10 @@ mod native_depot_prepare_tests {
         }
         for error in [
             "chunk decode failed: corrupt data",
+            "GetCDNAuthToken failed: AccessDenied",
+            "GetCDNAuthToken failed: FileNotFound",
+            "GetCDNAuthToken failed: NoMatchingURL",
+            "GetCDNAuthToken failed: RateLimitExceeded",
             "write failed: disk full",
             "depot 481 has no key",
             "ManifestHub API error for depot 481: 429",

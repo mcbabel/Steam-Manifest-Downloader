@@ -499,20 +499,19 @@ async fn parallel_requests_share_one_lookup_per_content_server() {
         });
     }
     while let Some(task) = tasks.join_next().await {
-        assert_eq!(task.unwrap().as_deref(), Some("fixture"));
+        assert_eq!(task.unwrap().unwrap().as_deref(), Some("fixture"));
     }
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     let next = get_or_fetch_token(&cache, "two", || async { Ok(None) }).await;
-    assert!(next.is_none());
+    assert!(next.unwrap().is_none());
 }
 
-#[tokio::test]
-async fn partial_traffic_updates_speed_before_a_chunk_can_be_checkpointed() {
-    let transfer = Transfer {
+fn test_transfer(servers: Vec<CdnServer>) -> Transfer {
+    Transfer {
         stats: Default::default(),
         http: Client::new(),
         session: Arc::new(SteamSession::new()),
-        pool: Arc::new(ServerPool::new(vec![], 1)),
+        pool: Arc::new(ServerPool::new(servers, 1)),
         app_id: 1,
         depot_id: 2,
         depot_key: [0; 32],
@@ -520,8 +519,35 @@ async fn partial_traffic_updates_speed_before_a_chunk_can_be_checkpointed() {
         pause: Arc::default(),
         network: Semaphore::new(1),
         processing: Arc::new(Semaphore::new(1)),
-        token_cache: Default::default(),
+    }
+}
+
+#[tokio::test]
+async fn a_denial_stops_both_manifest_and_chunk_requests() {
+    let server = CdnServer { host: "test.invalid".into(), steam_cache: true, ..Default::default() };
+    let transfer = Arc::new(test_transfer(vec![server]));
+    let cache = &transfer.pool.token_cache;
+    let rejection = steam_vent::EResult::AccessDenied;
+    let _ = get_or_fetch_token(cache, "test.invalid", || async { Err(CdnTokenError::Rejected(rejection)) }).await;
+    let manifest = fetch_manifest_with_fallback(
+        &transfer.http, &transfer.pool, transfer.session.clone(),
+        transfer.app_id, transfer.depot_id, 1, 1, &transfer.depot_key,
+    ).await;
+    assert_eq!(manifest.err().as_deref(), Some("GetCDNAuthToken failed: AccessDenied"));
+    let file = PlannedFile {
+        path: PathBuf::new(),
+        original_len: 0,
+        size_matches: false,
+        first: 0,
+        chunks: vec![ChunkData { sha: Some(vec![0; 20]), ..Default::default() }],
     };
+    let chunk = process_chunk(transfer, Arc::new(file), 0, Arc::default(), 0).await;
+    assert_eq!(chunk.err().as_deref(), Some("GetCDNAuthToken failed: AccessDenied"));
+}
+
+#[tokio::test]
+async fn partial_traffic_updates_speed_before_a_chunk_can_be_checkpointed() {
+    let transfer = test_transfer(vec![]);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let mut state = DownloadState {
         checkpoint: CheckpointTracker::new(None, "test".into(), 1),
@@ -552,4 +578,57 @@ async fn partial_traffic_updates_speed_before_a_chunk_can_be_checkpointed() {
     assert_eq!(state.status.network_bytes, 1536);
     assert_eq!(state.status.completed_bytes, 4096);
     assert_eq!(state.checkpoint.watermark, 1);
+}
+
+#[tokio::test]
+async fn parallel_workers_share_negative_results_and_transient_failures() {
+    for transient in [false, true] {
+        let cache = Arc::new(TokenCache::default());
+        let calls = Arc::new(AtomicU32::new(0));
+        let mut tasks = tokio::task::JoinSet::new();
+        for _ in 0..16 {
+            let cache = cache.clone();
+            let calls = calls.clone();
+            tasks.spawn(async move {
+                get_or_fetch_token(&cache, "one", || async {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    tokio::task::yield_now().await;
+                    if transient {
+                        Err(CdnTokenError::Temporary("timeout".into()))
+                    } else {
+                        Ok(None)
+                    }
+                }).await
+            });
+        }
+        while let Some(task) = tasks.join_next().await {
+            let result = task.unwrap();
+            if transient {
+                assert!(matches!(result, Err(CdnTokenError::Temporary(_))));
+            } else {
+                assert!(result.unwrap().is_none());
+            }
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[tokio::test]
+async fn only_temporary_failures_expire_and_cancelled_lookups_can_restart() {
+    let cache = TokenCache::default();
+    for (host, result) in [
+        ("none", Ok(None)),
+        ("refused", Err(CdnTokenError::Rejected(steam_vent::EResult::AccessDenied))),
+        ("temporary", Err(CdnTokenError::Temporary("timeout".into()))),
+    ] {
+        let old = TokenSlot::new_with(Some((Instant::now() - TOKEN_RETRY_DELAY, result)));
+        cache.lock().await.insert(host.to_owned(), Arc::new(old));
+    }
+    let fresh = || async { Ok(Some("fresh".into())) };
+    assert!(get_or_fetch_token(&cache, "none", fresh).await.unwrap().is_none());
+    assert!(matches!(get_or_fetch_token(&cache, "refused", fresh).await, Err(CdnTokenError::Rejected(_))));
+    assert_eq!(get_or_fetch_token(&cache, "temporary", fresh).await.unwrap().as_deref(), Some("fresh"));
+    let pending = get_or_fetch_token(&cache, "cancel", std::future::pending);
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(20), pending).await.is_err());
+    assert_eq!(get_or_fetch_token(&cache, "cancel", fresh).await.unwrap().as_deref(), Some("fresh"));
 }

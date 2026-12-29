@@ -245,6 +245,7 @@ impl Default for SteamSession {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CdnServer {
     pub host: String,
+    pub(crate) steam_cache: bool,
     pub https_support: String,
     pub cell_id: u32,
     pub weighted_load: f32,
@@ -300,6 +301,7 @@ fn server_info_to_cdn(mut s: CContentServerDirectory_ServerInfo) -> Option<CdnSe
     let host = s.host.take()?;
     Some(CdnServer {
         host,
+        steam_cache: type_str == "SteamCache",
         https_support: s.https_support.unwrap_or_default(),
         cell_id: s.cell_id.unwrap_or(0).max(0) as u32,
         weighted_load: s.weighted_load.unwrap_or(f32::MAX),
@@ -340,33 +342,138 @@ pub async fn fetch_manifest_request_code(
     .await
 }
 
-pub async fn fetch_cdn_auth_token(
+#[derive(Clone, Debug)]
+pub(crate) enum CdnTokenError {
+    Rejected(steam_vent::EResult),
+    Temporary(String),
+}
+
+impl std::fmt::Display for CdnTokenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Rejected(code) => write!(f, "GetCDNAuthToken failed: {code:?}"),
+            Self::Temporary(message) => f.write_str(message),
+        }
+    }
+}
+
+pub(crate) type CdnTokenResult = Result<Option<String>, CdnTokenError>;
+
+fn token_reply(
+    result: Result<Option<String>, steam_vent::NetworkError>,
+    steam_cache: bool,
+) -> Result<CdnTokenResult, String> {
+    use steam_vent::{EResult, NetworkError};
+    match result {
+        Ok(token) => Ok(Ok(token)),
+        Err(NetworkError::ApiError(EResult::Fail | EResult::NoMatch | EResult::NoMatchingURL)) if steam_cache => {
+            Ok(Ok(None))
+        }
+        Err(NetworkError::ApiError(code @ (
+            EResult::AccessDenied | EResult::InvalidParam | EResult::FileNotFound |
+            EResult::NoMatch | EResult::NoMatchingURL | EResult::InsufficientPrivilege
+        ))) => Ok(Err(CdnTokenError::Rejected(code))),
+        Err(NetworkError::ApiError(code @ (
+            EResult::Fail | EResult::Busy | EResult::ServiceUnavailable | EResult::RateLimitExceeded
+        ))) => Ok(Err(CdnTokenError::Temporary(format!("GetCDNAuthToken failed: {code:?}")))),
+        Err(NetworkError::Timeout) => Err("GetCDNAuthToken timed out".into()),
+        Err(e) => Err(format!("GetCDNAuthToken failed: {e}")),
+    }
+}
+
+pub(crate) async fn fetch_cdn_auth_token(
     session: Arc<SteamSession>,
-    host: &str,
+    server: &CdnServer,
     app_id: u32,
     depot_id: u32,
-) -> Result<Option<String>, String> {
+) -> CdnTokenResult {
     call_with_retry(
         &session,
         2,
         CDN_TIMEOUT,
         "GetCDNAuthToken timed out",
-        |conn| {
-            let host = host.to_string();
-            async move {
-                let req = CContentServerDirectory_GetCDNAuthToken_Request {
-                    app_id: Some(app_id),
-                    depot_id: Some(depot_id),
-                    host_name: Some(host),
-                    ..Default::default()
-                };
-                let resp = conn
-                    .service_method(req)
-                    .await
-                    .map_err(|e| format!("GetCDNAuthToken failed: {}", e))?;
-                Ok(resp.token)
-            }
+        |conn| async move {
+            let req = CContentServerDirectory_GetCDNAuthToken_Request {
+                app_id: Some(app_id),
+                depot_id: Some(depot_id),
+                host_name: Some(server.host.clone()),
+                ..Default::default()
+            };
+            let result = conn.service_method(req).await.map(|response| response.token);
+            token_reply(result, server.steam_cache)
         },
     )
     .await
+    .map_err(CdnTokenError::Temporary)?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use steam_vent::{EResult, NetworkError};
+
+    #[test]
+    fn only_a_discovered_steam_cache_can_report_an_absent_optional_token() {
+        let server = |kind: &str| {
+            server_info_to_cdn(CContentServerDirectory_ServerInfo {
+                type_: Some(kind.into()),
+                host: Some("example.invalid".into()),
+                ..Default::default()
+            }).unwrap()
+        };
+        assert!(server("SteamCache").steam_cache);
+        assert!(!server("CDN").steam_cache);
+        assert!(!crate::services::cdn_servers::custom_server("example.invalid").steam_cache);
+        for code in [EResult::Fail, EResult::NoMatch, EResult::NoMatchingURL] {
+            assert!(matches!(token_reply(Err(NetworkError::ApiError(code)), true), Ok(Ok(None))));
+            assert!(matches!(token_reply(Err(NetworkError::ApiError(code)), false), Ok(Err(_))));
+        }
+        for cache in [true, false] {
+            assert!(matches!(token_reply(Ok(None), cache), Ok(Ok(None))));
+            let value = token_reply(Ok(Some("fixture".into())), cache).unwrap().unwrap();
+            assert_eq!(value.as_deref(), Some("fixture"));
+        }
+    }
+
+    #[test]
+    fn denied_requests_are_not_missing_tokens_or_connection_failures() {
+        for code in [EResult::AccessDenied, EResult::InvalidParam, EResult::InsufficientPrivilege, EResult::FileNotFound] {
+            for cache in [true, false] {
+                let result = token_reply(Err(NetworkError::ApiError(code)), cache);
+                assert!(matches!(result, Ok(Err(CdnTokenError::Rejected(_)))), "{code:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn cdn_diagnostics_distinguish_server_errors_from_denied_access() {
+        use crate::services::diag::{self, Stage};
+        for (code, expected) in [
+            (EResult::Busy, diag::SERVER_ERROR),
+            (EResult::ServiceUnavailable, diag::SERVER_ERROR),
+            (EResult::RateLimitExceeded, diag::RATE_LIMITED),
+            (EResult::InvalidParam, diag::CLIENT_ERROR),
+            (EResult::AccessDenied, diag::UNAUTHORIZED),
+            (EResult::FileNotFound, diag::NOT_FOUND),
+        ] {
+            let error = token_reply(Err(NetworkError::ApiError(code)), false).unwrap().unwrap_err();
+            assert_eq!(diag::classify_pipeline_error(&error.to_string()), (Stage::CdnToken, expected));
+        }
+    }
+
+    #[test]
+    fn transient_service_failures_keep_the_connection_but_allow_a_later_attempt() {
+        for code in [EResult::Busy, EResult::ServiceUnavailable, EResult::RateLimitExceeded] {
+            let result = token_reply(Err(NetworkError::ApiError(code)), true);
+            assert!(matches!(result, Ok(Err(CdnTokenError::Temporary(_)))), "{code:?}");
+        }
+        for err in [
+            NetworkError::Timeout,
+            NetworkError::EOF,
+            NetworkError::ApiError(EResult::NotLoggedOn),
+            NetworkError::ApiError(EResult::TryAnotherCM),
+        ] {
+            assert!(token_reply(Err(err), true).is_err());
+        }
+    }
 }

@@ -20,7 +20,7 @@ use crate::services::steam_chunks::decode_chunk_in_place;
 use crate::services::steam_manifest::{decode_manifest, DecodedManifest};
 use crate::services::steam_session::{
     discover_cdn_servers, fetch_cdn_auth_token, fetch_manifest_request_code, CdnServer,
-    SteamSession,
+    CdnTokenError, CdnTokenResult, SteamSession,
 };
 
 const CHUNK_RETRY_COUNT: usize = 8;
@@ -170,7 +170,7 @@ pub async fn download_depot_native(
 
     let manifest = fetch_manifest_with_fallback(
         &http,
-        &pool.servers,
+        &pool,
         session.clone(),
         app_id,
         depot_id,
@@ -321,7 +321,6 @@ async fn download_chunks_from_manifest(
         pause,
         network: Semaphore::new(network_limit),
         processing: Arc::new(Semaphore::new(processors)),
-        token_cache: TokenCache::default(),
     });
     let mut queue = ChunkQueue::default();
     let result = tokio::select! {
@@ -376,7 +375,6 @@ struct Transfer {
     pause: Arc<AtomicBool>,
     network: Semaphore,
     processing: Arc<Semaphore>,
-    token_cache: TokenCache,
 }
 
 #[derive(Default)]
@@ -563,9 +561,15 @@ async fn process_chunk(
         }
         let server_idx = pool.pick(index, attempt);
         let server = &pool.servers[server_idx];
-        let token = get_or_fetch_token(&transfer.token_cache, &server.host, || {
-            fetch_cdn_auth_token(transfer.session.clone(), &server.host, transfer.app_id, transfer.depot_id)
-        }).await;
+        let token = match pool.token(server, &transfer.session, transfer.app_id, transfer.depot_id).await {
+            Ok(token) => token,
+            Err(e @ CdnTokenError::Rejected(_)) => return Err(e.to_string()),
+            Err(CdnTokenError::Temporary(error)) => {
+                pool.failed(server_idx);
+                last_err = Some(error);
+                continue;
+            }
+        };
         if crate::services::speed_limit::current_limit().is_some() {
             transfer.stats.limited();
         }
@@ -720,28 +724,31 @@ const VERIFY_BATCH_BYTES: u64 = 8 * 1024 * 1024;
 const VERIFY_BATCH_CHUNKS: usize = 4096;
 const BUFFER_SIZE: usize = 128 * 1024;
 
-type TokenSlot = tokio::sync::OnceCell<Result<Option<String>, Instant>>;
+const TOKEN_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
+type TokenSlot = tokio::sync::OnceCell<(Instant, CdnTokenResult)>;
 type TokenCache = Mutex<HashMap<String, Arc<TokenSlot>>>;
 
 async fn get_or_fetch_token<F>(
     cache: &TokenCache,
     host: &str,
     fetch: impl FnOnce() -> F,
-) -> Option<String>
+) -> CdnTokenResult
 where
-    F: std::future::Future<Output = Result<Option<String>, String>>,
+    F: std::future::Future<Output = CdnTokenResult>,
 {
     let entry = {
         let mut cache = cache.lock().await;
         let cell = cache.entry(host.to_owned()).or_default();
-        if matches!(cell.get(), Some(Err(at)) if at.elapsed().as_secs() >= 5) {
+        if matches!(cell.get(), Some((at, Err(CdnTokenError::Temporary(_)))) if at.elapsed() >= TOKEN_RETRY_DELAY) {
             *cell = Arc::default();
         }
         cell.clone()
     };
-    entry.get_or_init(|| async {
-        fetch().await.map_err(|_| Instant::now())
-    }).await.as_ref().ok().cloned().flatten()
+    let (_, result) = entry.get_or_init(|| async {
+        let result = fetch().await;
+        (Instant::now(), result)
+    }).await;
+    result.clone()
 }
 
 async fn resolve_manifest_request_code(
@@ -781,7 +788,7 @@ async fn resolve_manifest_request_code(
 
 async fn fetch_manifest_with_fallback(
     http: &Client,
-    servers: &[CdnServer],
+    pool: &ServerPool,
     session: Arc<SteamSession>,
     app_id: u32,
     depot_id: u32,
@@ -790,10 +797,15 @@ async fn fetch_manifest_with_fallback(
     depot_key: &[u8; 32],
 ) -> Result<DecodedManifest, String> {
     let mut last_err: Option<String> = None;
-    for (idx, server) in servers.iter().enumerate().take(5) {
-        let token = fetch_cdn_auth_token(session.clone(), &server.host, app_id, depot_id)
-            .await
-            .unwrap_or(None);
+    for (idx, server) in pool.servers.iter().enumerate().take(5) {
+        let token = match pool.token(server, &session, app_id, depot_id).await {
+            Ok(token) => token,
+            Err(e @ CdnTokenError::Rejected(_)) => return Err(e.to_string()),
+            Err(CdnTokenError::Temporary(error)) => {
+                last_err = Some(error);
+                continue;
+            }
+        };
         let use_https = server.use_https();
         match steam_cdn::fetch_decoded_manifest(
             http,
@@ -823,6 +835,7 @@ pub(crate) struct ServerPool {
     spread: usize,
     preferred: usize,
     failures: Vec<AtomicU32>,
+    token_cache: TokenCache,
 }
 
 impl ServerPool {
@@ -830,7 +843,13 @@ impl ServerPool {
         let failures = servers.iter().map(|_| AtomicU32::new(0)).collect();
         let spread = spread.clamp(1, servers.len().max(1));
         let preferred = servers.len();
-        Self { servers, spread, preferred, failures }
+        Self { servers, spread, preferred, failures, token_cache: TokenCache::default() }
+    }
+
+    async fn token(&self, server: &CdnServer, session: &Arc<SteamSession>, app_id: u32, depot_id: u32) -> CdnTokenResult {
+        get_or_fetch_token(&self.token_cache, &server.host, || {
+            fetch_cdn_auth_token(session.clone(), server, app_id, depot_id)
+        }).await
     }
 
     async fn discover(session: Arc<SteamSession>, app_id: u32) -> Result<Self, String> {

@@ -53,7 +53,7 @@ pub(super) fn retryable_depot_error(error: &str) -> bool {
     crate::services::net::is_connection_problem(error)
         || matches!((stage, class),
             (diag::Stage::ManifestFetch, diag::SERVER_ERROR | diag::TIMEOUT)
-            | (diag::Stage::CdnToken, diag::DISCOVERY | diag::NOT_FOUND | diag::TIMEOUT))
+            | (diag::Stage::CdnToken, diag::DISCOVERY | diag::TIMEOUT))
 }
 
 pub(super) async fn run_native_pipeline(
